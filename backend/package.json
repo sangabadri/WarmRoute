@@ -1,0 +1,17 @@
+{
+  "name": "warmroute-backend",
+  "type": "module",
+  "scripts": {
+    "dev": "node local.mjs",
+    "start": "node local.mjs",
+    "test": "node test.mjs",
+    "test:stress": "node stress-test.mjs",
+    "smoke": "node cloud-smoke.mjs",
+    "smoke:local": "node local-smoke.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.750.0",
+    "@aws-sdk/lib-dynamodb": "^3.750.0",
+    "warmroute-ai": "file:.."
+  }
+}
