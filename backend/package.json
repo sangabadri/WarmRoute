@@ -1,5 +1,6 @@
 {
   "name": "warmroute-backend",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "node local.mjs",
