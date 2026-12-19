@@ -1,6 +1,7 @@
 import { createHandler } from "./http.mjs";
 import { createService } from "./service.mjs";
 import { createDynamoStore, createMemoryStore } from "./stores.mjs";
+import { createAuthService } from "./auth.mjs";
 
 let defaultHandlerPromise;
 
@@ -10,7 +11,9 @@ async function getDefaultHandler() {
       const store = process.env.TABLE_NAME
         ? await createDynamoStore(process.env.TABLE_NAME)
         : createMemoryStore();
-      return createHandler(createService(store));
+      const auth = createAuthService(store);
+      await auth.initialize();
+      return createHandler(createService(store), { auth });
     })();
     defaultHandlerPromise.catch(() => {
       defaultHandlerPromise = undefined;

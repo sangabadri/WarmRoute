@@ -249,8 +249,8 @@ export function pendingFor(request) {
   return request.quantity - request.reserved - request.inTransit - request.delivered;
 }
 
-function usableStockFor(priority, available, protectedStock) {
-  return priority === "Critical" ? available : available - protectedStock;
+function usableStockFor(available, protectedStock, allowProtected) {
+  return allowProtected ? available : available - protectedStock;
 }
 
 function evaluateVolunteerForOffer(volunteer, pickup, dropoff, quantity) {
@@ -358,13 +358,25 @@ function findBestOption(
   remainingDemand,
 ) {
   const feasibleOptions = [];
+  const globalFreeStock = [...plannedSupplyById.values()].reduce(
+    (total, supply) => total + Math.max(0, supply.available - supply.protected),
+    0,
+  );
 
   for (const supply of state.supplies) {
     const plannedSupply = plannedSupplyById.get(supply.id);
+    const freeAtSupply = Math.max(
+      0,
+      plannedSupply.available - plannedSupply.protected,
+    );
+    const canUseReserve =
+      request.urgency === "Critical" &&
+      remainingDemand > globalFreeStock &&
+      freeAtSupply === globalFreeStock;
     const usableStock = usableStockFor(
-      request.urgency,
       plannedSupply.available,
       plannedSupply.protected,
+      canUseReserve,
     );
     const proposedQuantity = Math.min(remainingDemand, usableStock);
     if (proposedQuantity <= 0) continue;
@@ -787,12 +799,41 @@ const OPERATIONS = {
       proposal.quantity,
     );
     const availableAtSupply = supply ? supply.onHand - supply.reserved : 0;
+    const protectedStockUsed = supply
+      ? computeProtectedUsed(
+          supply.protected,
+          proposal.priority,
+          proposal.quantity,
+          availableAtSupply,
+        )
+      : 0;
+    const globalFreeStock = sessionState.supplies.reduce(
+      (total, candidate) =>
+        total +
+        Math.max(
+          0,
+          candidate.onHand - candidate.reserved - candidate.protected,
+        ),
+      0,
+    );
+    const freeAtSupply = Math.max(
+      0,
+      availableAtSupply - (supply?.protected || 0),
+    );
+    const freeStockExistsElsewhere = globalFreeStock > freeAtSupply;
     if (
       !evaluation.available ||
       !request ||
       !supply ||
       pendingFor(request) < proposal.quantity ||
-      usableStockFor(proposal.priority, availableAtSupply, supply.protected) < proposal.quantity
+      usableStockFor(
+        availableAtSupply,
+        supply.protected,
+        proposal.priority === "Critical" && !freeStockExistsElsewhere,
+      ) < proposal.quantity ||
+      (proposal.priority === "Critical" &&
+        protectedStockUsed > 0 &&
+        freeStockExistsElsewhere)
     ) {
       throw new DomainError("conflict", "Offer is no longer feasible");
     }
@@ -803,12 +844,6 @@ const OPERATIONS = {
       );
     }
 
-    const protectedStockUsed = computeProtectedUsed(
-      supply.protected,
-      proposal.priority,
-      proposal.quantity,
-      availableAtSupply,
-    );
     supply.protected -= protectedStockUsed;
     supply.reserved += proposal.quantity;
     request.reserved += proposal.quantity;

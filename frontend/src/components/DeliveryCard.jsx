@@ -77,7 +77,7 @@ export default function DeliveryCard({
             disabled={isMutating}
             onClick={() => onAction("accept", delivery.id, effectiveVolunteerId)}
           >
-            {activeAction === "accept" ? "Accepting…" : "Accept offer"}
+            {activeAction === "accept" ? "Accepting…" : "Accept delivery"}
           </button>
         )}
 
@@ -88,7 +88,7 @@ export default function DeliveryCard({
               disabled={isMutating}
               onClick={() => onAction("pickup", delivery.id, delivery.volunteerId)}
             >
-              {activeAction === "pickup" ? "Confirming…" : "Confirm pickup"}
+              {activeAction === "pickup" ? "Updating…" : "Mark picked up"}
             </button>
             <button
               type="button"
@@ -107,7 +107,7 @@ export default function DeliveryCard({
             disabled={isMutating}
             onClick={() => onAction("deliver", delivery.id, delivery.volunteerId)}
           >
-            {activeAction === "deliver" ? "Confirming…" : "Confirm delivery"}
+            {activeAction === "deliver" ? "Saving…" : "Mark delivery completed"}
           </button>
         )}
 

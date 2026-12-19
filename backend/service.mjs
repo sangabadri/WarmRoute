@@ -36,6 +36,27 @@ export function createService(store, options = {}) {
     await store.put(sessionId, state, version);
   };
 
+  async function createSharedSession() {
+    const sessionId = process.env.SESSION_ID || "warmroute-network";
+    const existing = await store.read(sessionId);
+    if (existing.state && (!existing.state.expiresAt || existing.state.expiresAt > now())) {
+      return toDashboardView(sessionId, existing.state);
+    }
+    const state = createSessionState("empty", now());
+    // The shared coordination network is durable; only disposable demo
+    // fixtures use the normal 24-hour session expiry.
+    delete state.expiresAt;
+    try {
+      await save(sessionId, state, existing.state ? existing.version : -1);
+    } catch (error) {
+      if (error.code !== "conflict") throw error;
+      const saved = await store.read(sessionId);
+      if (!saved.state) throw error;
+      return toDashboardView(sessionId, saved.state);
+    }
+    return toDashboardView(sessionId, state);
+  }
+
   return {
     async createSession(fixtureName = "empty") {
       const sessionId = randomUUID();
@@ -43,6 +64,8 @@ export function createService(store, options = {}) {
       await save(sessionId, state, -1);
       return toDashboardView(sessionId, state);
     },
+
+    sharedSession: createSharedSession,
 
     async dashboard(sessionId) {
       const { state } = await findLiveSession(sessionId);

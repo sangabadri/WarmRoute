@@ -1,6 +1,14 @@
 import { createServer } from "node:http";
+import { loadEnvFile } from "node:process";
+import { fileURLToPath } from "node:url";
 import { createNodeListener } from "./http.mjs";
 import { handle } from "./index.mjs";
+
+try {
+  loadEnvFile(fileURLToPath(new URL("./.env", import.meta.url)));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
 
 const server = createServer(createNodeListener(handle));
 const port = Number(process.env.PORT || 3000);

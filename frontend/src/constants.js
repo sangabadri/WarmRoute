@@ -7,6 +7,15 @@ export const PAGES = [
   { id: "deliveries", label: "Deliveries", icon: "⇄" },
 ];
 
+export const PAGE_ROLES = {
+  overview: ["admin", "supplier", "requester", "volunteer"],
+  supply: ["admin", "supplier"],
+  request: ["admin", "requester"],
+  volunteer: ["admin", "volunteer"],
+  inventory: ["admin"],
+  deliveries: ["admin", "volunteer"],
+};
+
 export const PAGE_BY_ID = Object.fromEntries(PAGES.map((page) => [page.id, page]));
 
 export const FIXTURE_ACTIONS = [

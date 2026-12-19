@@ -1,6 +1,7 @@
-import { PAGES } from "../constants";
+import { PAGE_ROLES, PAGES } from "../constants";
 
-export default function Sidebar({ pageId, onChange }) {
+export default function Sidebar({ pageId, onChange, role }) {
+  const pages = PAGES.filter((page) => PAGE_ROLES[page.id].includes(role));
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -10,7 +11,7 @@ export default function Sidebar({ pageId, onChange }) {
         </div>
       </div>
       <small className="navlabel">WORKSPACES</small>
-      {PAGES.map(({ id, label, icon }) => (
+      {pages.map(({ id, label, icon }) => (
         <button
           type="button"
           className={pageId === id ? "nav active" : "nav"}

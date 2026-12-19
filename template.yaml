@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: WarmRoute API, durable DynamoDB storage, and HTTP API Gateway.
+
+Parameters:
+  JwtSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: Random private signing secret (at least 32 characters).
+  AdminEmail:
+    Type: String
+    Description: Email for the first administrator account.
+  AdminPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 10
+    Description: Initial administrator password (at least 10 characters).
+  AllowedOrigin:
+    Type: String
+    Default: '*'
+    Description: Amplify HTTPS origin after frontend deployment; use * only during initial setup.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 30
+    MemorySize: 512
+
+Resources:
+  WarmRouteSessions:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: sessionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: sessionId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  WarmRouteApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      CodeUri: backend/
+      Handler: index.handler
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref WarmRouteSessions
+          ROAD_ROUTES: 'false'
+          JWT_SECRET: !Ref JwtSecret
+          ADMIN_EMAIL: !Ref AdminEmail
+          ADMIN_PASSWORD: !Ref AdminPassword
+          ALLOWED_ORIGIN: !Ref AllowedOrigin
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt WarmRouteSessions.Arn
+      Events:
+        ProxyRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WarmRouteHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+  WarmRouteHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins: !Split [',', !Ref AllowedOrigin]
+        AllowHeaders:
+          - authorization
+          - content-type
+          - x-session-id
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway HTTPS base URL
+    Value: !Sub 'https://${WarmRouteHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  SessionsTableName:
+    Description: DynamoDB table for user accounts and shared network data
+    Value: !Ref WarmRouteSessions

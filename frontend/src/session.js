@@ -16,7 +16,7 @@ const DELIVERY_PATH_BY_ACTION = {
 
 /** Default HTTP transport adapter wrapping fetch with JSON & error normalization. */
 export function createHttpTransport(baseUrl = DEFAULT_BASE_URL) {
-  const normalizedBase = baseUrl.replace(/\/$/, "");
+  const normalizedBase = baseUrl.replace(/\/api\/?$/, "").replace(/\/$/, "");
 
   return async function send(path, { sessionId, body, signal } = {}) {
     const response = await fetch(`${normalizedBase}/api${path}`, {
@@ -24,6 +24,9 @@ export function createHttpTransport(baseUrl = DEFAULT_BASE_URL) {
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...(sessionId ? { "x-session-id": sessionId } : {}),
+        ...(globalThis.localStorage?.getItem("warmroute-token")
+          ? { authorization: `Bearer ${globalThis.localStorage.getItem("warmroute-token")}` }
+          : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal,

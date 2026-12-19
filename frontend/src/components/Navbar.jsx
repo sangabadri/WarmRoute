@@ -6,6 +6,8 @@ export default function Navbar({
   sessionBusy,
   onRefresh,
   onLoadFixture,
+  user,
+  onSignOut,
 }) {
   return (
     <header className="top">
@@ -18,7 +20,8 @@ export default function Navbar({
           ? `● Session active · ${sessionId.slice(0, 8)}`
           : "○ No active session"}
       </span>
-      {FIXTURE_ACTIONS.map((fixture) => (
+      <span className="user-badge">{user.name} · {user.role}</span>
+      {user.role === "admin" && FIXTURE_ACTIONS.map((fixture) => (
         <button
           key={fixture.id}
           type="button"
@@ -37,6 +40,7 @@ export default function Navbar({
       >
         ↻ Refresh
       </button>
+      <button type="button" className="light" onClick={onSignOut}>Sign out</button>
     </header>
   );
 }

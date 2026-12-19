@@ -9,7 +9,7 @@ import RequestProgressList from "./RequestProgressList";
 import ReservePanel from "./ReservePanel";
 import VolunteerDeliveries from "./VolunteerDeliveries";
 
-export default function Dashboard({ pageId, data, busy, routeState, actions }) {
+export default function Dashboard({ pageId, role, data, busy, routeState, actions }) {
   const view = useMemo(() => projectDashboard(data), [data]);
 
   const renderRegister = (entityType) => (
@@ -99,6 +99,7 @@ export default function Dashboard({ pageId, data, busy, routeState, actions }) {
     default:
       content = (
         <OverviewPage
+          role={role}
           data={data}
           view={view}
           busy={busy}

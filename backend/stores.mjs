@@ -9,6 +9,7 @@ export function createMemoryStore({
   maxSessions = DEFAULT_MAX_MEMORY_SESSIONS,
 } = {}) {
   const sessions = new Map();
+  const users = new Map();
 
   const pruneExpired = (nowSeconds) => {
     for (const [id, entry] of sessions.entries()) {
@@ -19,6 +20,18 @@ export function createMemoryStore({
   };
 
   return {
+    async readUser(email) {
+      const user = users.get(email);
+      return user ? structuredClone(user) : null;
+    },
+
+    async createUser(user) {
+      if (users.has(user.email)) {
+        throw new DomainError("conflict", "An account with this email already exists");
+      }
+      users.set(user.email, structuredClone(user));
+    },
+
     async read(sessionId) {
       const savedSession = sessions.get(sessionId);
       if (!savedSession) return {};
@@ -80,6 +93,34 @@ export async function createDynamoStore(tableName, adapterOverride = null) {
   }
 
   return {
+    async readUser(email) {
+      const result = await dynamoClient.send(
+        new GetCommand({
+          TableName: tableName,
+          Key: { sessionId: `user#${email}` },
+          ConsistentRead: true,
+        }),
+      );
+      return result.Item?.user || null;
+    },
+
+    async createUser(user) {
+      try {
+        await dynamoClient.send(
+          new PutCommand({
+            TableName: tableName,
+            Item: { sessionId: `user#${user.email}`, user },
+            ConditionExpression: "attribute_not_exists(sessionId)",
+          }),
+        );
+      } catch (error) {
+        if (error.name === "ConditionalCheckFailedException") {
+          throw new DomainError("conflict", "An account with this email already exists");
+        }
+        throw error;
+      }
+    },
+
     async read(sessionId) {
       const result = await dynamoClient.send(
         new GetCommand({
@@ -108,7 +149,7 @@ export async function createDynamoStore(tableName, adapterOverride = null) {
               sessionId,
               state,
               version: nextVersion,
-              expiresAt: state.expiresAt,
+              ...(state.expiresAt ? { expiresAt: state.expiresAt } : {}),
             },
             ConditionExpression: isNewSession
               ? "attribute_not_exists(sessionId)"

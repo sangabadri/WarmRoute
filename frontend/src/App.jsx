@@ -3,20 +3,22 @@ import Sidebar from "./components/Sidebar";
 import Navbar from "./components/Navbar";
 import Dashboard from "./components/Dashboard";
 import { FIXTURE_ACTIONS, PAGE_BY_ID } from "./constants";
+import { PAGE_ROLES } from "./constants";
 import { useDashboard } from "./hooks/useDashboard";
 
-export default function App() {
+export default function App({ user, signOut }) {
   const [pageId, setPageId] = useState("overview");
   const { sessionId, data, errorInfo, busy, routeState, actions } = useDashboard();
 
   const handlePageChange = (nextPageId) => {
+    if (!PAGE_ROLES[nextPageId]?.includes(user.role)) return;
     setPageId(nextPageId);
     actions.clearRoute();
   };
 
   return (
     <div className="app">
-      <Sidebar pageId={pageId} onChange={handlePageChange} />
+      <Sidebar pageId={pageId} onChange={handlePageChange} role={user.role} />
       <div className="main">
         <Navbar
           pageLabel={PAGE_BY_ID[pageId]?.label || "Overview"}
@@ -24,6 +26,8 @@ export default function App() {
           sessionBusy={busy.session}
           onRefresh={actions.refresh}
           onLoadFixture={actions.loadFixture}
+          user={user}
+          onSignOut={signOut}
         />
 
         {errorInfo && (
@@ -50,6 +54,7 @@ export default function App() {
         {data ? (
           <Dashboard
             pageId={pageId}
+            role={user.role}
             data={data}
             busy={busy}
             routeState={routeState}
@@ -64,7 +69,7 @@ export default function App() {
                 session.
               </p>
               <div className="actions">
-                {FIXTURE_ACTIONS.map((fixture, index) => (
+                {user.role === "admin" && FIXTURE_ACTIONS.map((fixture, index) => (
                   <button
                     key={fixture.id}
                     type="button"

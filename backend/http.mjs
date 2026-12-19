@@ -44,7 +44,7 @@ export function buildCorsHeaders(event, allowedOrigin = process.env.ALLOWED_ORIG
   const headers = {
     "content-type": "application/json",
     "cache-control": "no-store",
-    "access-control-allow-headers": "content-type,x-session-id",
+    "access-control-allow-headers": "authorization,content-type,x-session-id",
     "access-control-allow-methods": "GET,POST,OPTIONS",
     vary: "origin",
   };
@@ -81,15 +81,31 @@ function parseEventBody(event) {
 }
 
 /** Create an HTTP adapter translating gateway events into calls on `service`. */
+const ACTION_ROLES = {
+  supply: ["admin", "supplier"],
+  request: ["admin", "requester"],
+  increaseRequest: ["admin", "requester"],
+  volunteer: ["admin", "volunteer"],
+  reserve: ["admin"],
+  plan: ["admin"],
+  route: ["admin", "volunteer"],
+  accept: ["admin", "volunteer"],
+  pickup: ["admin", "volunteer"],
+  deliver: ["admin", "volunteer"],
+  cancel: ["admin"],
+};
+
 export function createHandler(service, options = {}) {
+  const auth = options.auth;
   return async (event) => {
     const method =
       event.requestContext?.http?.method || event.httpMethod || "GET";
     const rawPath = event.rawPath || event.path || "/";
     const pathWithoutQuery = rawPath.split("?")[0];
-    const path = pathWithoutQuery.startsWith("/api/")
+    const routePath = pathWithoutQuery.startsWith("/api/")
       ? pathWithoutQuery.slice(4)
       : pathWithoutQuery;
+    const path = routePath.replace(/\/+$/, "") || "/";
     const responseHeaders = buildCorsHeaders(event, options.allowedOrigin);
     const respond = (statusCode, payload) => ({
       statusCode,
@@ -108,6 +124,20 @@ export function createHandler(service, options = {}) {
         return respond(200, { ok: true });
       }
 
+      if (method === "POST" && (path === "/auth/signup" || path === "/auth/signin")) {
+        if (!auth) throw new DomainError("unavailable", "Authentication is not configured");
+        const body = parseEventBody(event);
+        const result = path.endsWith("signup")
+          ? await auth.signup(body)
+          : await auth.signin(body);
+        return respond(path.endsWith("signup") ? 201 : 200, result);
+      }
+
+      const authorization = getHeader(event, "authorization") || "";
+      const user = auth
+        ? auth.authenticate(authorization.replace(/^Bearer\s+/i, ""))
+        : null;
+
       if (method === "GET" && path === "/dashboard") {
         return respond(200, await service.dashboard(sessionId));
       }
@@ -119,16 +149,26 @@ export function createHandler(service, options = {}) {
       const body = parseEventBody(event);
 
       if (path === "/session") {
-        return respond(201, await service.createSession(body.fixture || "empty"));
+        const fixture = body.fixture || "empty";
+        const created = user && fixture === "empty" && service.sharedSession
+          ? await service.sharedSession()
+          : await service.createSession(fixture);
+        return respond(201, created);
       }
 
       if (path === "/route") {
+        if (user && !ACTION_ROLES.route.includes(user.role)) {
+          throw new DomainError("forbidden", "Your account cannot access this feature");
+        }
         return respond(200, await service.route(sessionId, body));
       }
 
       const action = ACTION_BY_PATH[path];
       if (!action) {
         throw new DomainError("not_found", "Route not found");
+      }
+      if (user && !ACTION_ROLES[action]?.includes(user.role)) {
+        throw new DomainError("forbidden", "Your account cannot access this feature");
       }
 
       return respond(200, await service.execute(sessionId, action, body));
