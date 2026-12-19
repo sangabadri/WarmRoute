@@ -26,8 +26,6 @@ Local state uses optimistic version checks. DynamoDB writes include a condition 
 
 | Method | Path                             | Purpose                                                                 |
 | ------ | -------------------------------- | ----------------------------------------------------------------------- |
-| Method | Path                             | Purpose                                                                 |
-| ---    | ---                              | ---                                                                     |
 | GET    | `/health`                        | Health check; returns `{ "ok": true }`                                  |
 | POST   | `/session`                       | Create `empty`, `shortage`, or `surplus` demo session; returns HTTP 201 |
 | GET    | `/dashboard`                     | Read session state and summary                                          |
@@ -37,12 +35,11 @@ Local state uses optimistic version checks. DynamoDB writes include a condition 
 | POST   | `/volunteers`                    | Register volunteer                                                      |
 | POST   | `/reserve`                       | Set reserve from 0–30%                                                  |
 | POST   | `/plan`                          | Rebuild uncommitted offers                                              |
+| POST   | `/route`                         | Fetch schematic (or optional road) route points for a delivery/offer    |
 | POST   | `/accept`                        | Accept offer and reserve stock for the selected eligible volunteer      |
 | POST   | `/pickup`, `/deliver`, `/cancel` | Advance or cancel a delivery before pickup                              |
 
 All routes also accept the `/api` prefix. Except `/health` and `/session`, requests require `x-session-id`. Lifecycle requests include the delivery's `volunteerId` and a unique `actionId`. Invalid or expired sessions return 401, invalid transitions return 409, and a volunteer who is ineligible for an offer returns 403.
-
-Mutations require `x-session-id`. Invalid sessions return 401; conflicts return 409.
 
 ## Run locally (Windows PowerShell)
 

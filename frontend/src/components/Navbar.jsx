@@ -1,4 +1,12 @@
-export default function Navbar({ page, sessionId, onRefresh, onLoadFixture }) {
+export default function Navbar({
+  page,
+  sessionId,
+  pendingKey,
+  onRefresh,
+  onLoadFixture,
+}) {
+  const busy = Boolean(pendingKey);
+
   return (
     <header className="top">
       <div>
@@ -6,15 +14,30 @@ export default function Navbar({ page, sessionId, onRefresh, onLoadFixture }) {
         <h2>{page}</h2>
       </div>
       <span className="session">
-        ● Session active · {sessionId?.slice(0, 8)}
+        {sessionId ? `● Session active · ${sessionId.slice(0, 8)}` : "○ No active session"}
       </span>
-      <button className="light" onClick={() => onLoadFixture("shortage")}>
+      <button
+        type="button"
+        className="light"
+        disabled={busy}
+        onClick={() => onLoadFixture("shortage")}
+      >
         Load shortage demo
       </button>
-      <button className="light" onClick={() => onLoadFixture("surplus")}>
+      <button
+        type="button"
+        className="light"
+        disabled={busy}
+        onClick={() => onLoadFixture("surplus")}
+      >
         Load surplus demo
       </button>
-      <button className="light" onClick={onRefresh}>
+      <button
+        type="button"
+        className="light"
+        disabled={busy}
+        onClick={onRefresh}
+      >
         ↻ Refresh
       </button>
     </header>

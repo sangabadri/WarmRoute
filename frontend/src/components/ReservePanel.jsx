@@ -1,17 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-export default function ReservePanel({ data, onChange }) {
+export default function ReservePanel({ data, pendingKey, onChange }) {
   const s = data?.summary || {};
   const [reservePercent, setReservePercent] = useState(
     data?.reservePercent ?? 20,
   );
+  const isDraggingRef = useRef(false);
+  const isPending = pendingKey === "/reserve";
 
   useEffect(() => {
-    setReservePercent(data?.reservePercent ?? 20);
+    if (!isDraggingRef.current) {
+      setReservePercent(data?.reservePercent ?? 20);
+    }
   }, [data?.reservePercent]);
 
   const saveReservePercent = (event) => {
     event.preventDefault();
+    isDraggingRef.current = false;
     onChange(reservePercent);
   };
 
@@ -31,12 +36,23 @@ export default function ReservePanel({ data, onChange }) {
           <input
             type="range"
             min="0"
-            max="30"
+            max={data?.constraints?.maxReservePercent ?? 30}
             value={reservePercent}
+            onPointerDown={() => {
+              isDraggingRef.current = true;
+            }}
+            onPointerUp={() => {
+              isDraggingRef.current = false;
+            }}
+            onBlur={() => {
+              isDraggingRef.current = false;
+            }}
             onChange={(event) => setReservePercent(Number(event.target.value))}
           />
         </label>
-        <button type="submit">Apply reserve</button>
+        <button type="submit" disabled={isPending}>
+          {isPending ? "Applying…" : "Apply reserve"}
+        </button>
       </form>
       <div className="reservefacts">
         <span>

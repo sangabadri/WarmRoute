@@ -6,11 +6,12 @@ const pages = [
   "Inventory",
   "Deliveries",
 ];
+
 export default function Sidebar({ page, onChange }) {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span>❄</span>
+        <span aria-hidden="true">❄</span>
         <div>
           WarmRoute<small>WINTER RELIEF NETWORK</small>
         </div>
@@ -18,11 +19,13 @@ export default function Sidebar({ page, onChange }) {
       <small className="navlabel">WORKSPACES</small>
       {pages.map((p, i) => (
         <button
+          type="button"
           className={page === p ? "nav active" : "nav"}
           key={p}
+          aria-current={page === p ? "page" : undefined}
           onClick={() => onChange(p)}
         >
-          <span>{["⌂", "▤", "⌖", "♧", "▦", "⇄"][i]}</span>
+          <span aria-hidden="true">{["⌂", "▤", "⌖", "♧", "▦", "⇄"][i]}</span>
           {p}
         </button>
       ))}

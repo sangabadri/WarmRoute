@@ -1,49 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { pendingFor } from "./core.mjs";
-import { handle } from "./index.mjs";
-import { createService, HttpError } from "./service.mjs";
+import { CONSTRAINTS, pendingFor } from "./core.mjs";
+import { createHandler, createMemoryStore, handle } from "./index.mjs";
+import { createService } from "./service.mjs";
 
-// This in-memory store behaves like a tiny versioned database for the tests.
-// A stale version cannot overwrite a newer write, which lets us test competing
-// claims without starting a web server or connecting to AWS.
-const sessions = new Map();
-
-const testStore = {
-  async read(sessionId) {
-    const savedSession = sessions.get(sessionId);
-    if (!savedSession) return {};
-
-    return {
-      state: structuredClone(savedSession.state),
-      version: savedSession.version,
-    };
-  },
-
-  async get(sessionId) {
-    return sessions.get(sessionId)?.state;
-  },
-
-  async put(sessionId, state, expectedVersion) {
-    const savedSession = sessions.get(sessionId);
-    const isNewSession = expectedVersion === -1;
-    const currentVersion = savedSession?.version;
-
-    if (
-      (isNewSession && savedSession) ||
-      (!isNewSession && currentVersion !== expectedVersion)
-    ) {
-      throw new HttpError(409, "Session changed during this update");
-    }
-
-    sessions.set(sessionId, {
-      state: structuredClone(state),
-      version: isNewSession ? 0 : expectedVersion + 1,
-    });
-  },
-};
-
-const service = createService(testStore);
+let nowSeconds = Math.floor(Date.now() / 1000);
+const testStore = createMemoryStore({ now: () => nowSeconds });
+const service = createService(testStore, { now: () => nowSeconds });
+const testHandler = createHandler(service);
 
 async function createTestSession() {
   const { sessionId } = await service.createSession();
@@ -456,12 +420,146 @@ async function testHttpHandlerAndFixtures() {
 
 async function testExpiredSession() {
   const { sessionId } = await createTestSession();
-  const savedSession = sessions.get(sessionId);
-  savedSession.state.expiresAt = Math.floor(Date.now() / 1000) - 1;
+  nowSeconds += 24 * 60 * 60 + 1;
 
   await assert.rejects(service.dashboard(sessionId), (error) => {
     return error.status === 401 && error.message === "Session expired";
   });
+}
+
+async function testValidationContractsAndHardening() {
+  const { sessionId, run } = await createTestSession();
+
+  // Fractional, zero, negative, and oversized quantities must fail with 400.
+  for (const badQty of [0, -5, 1.5, CONSTRAINTS.maxQuantity + 1]) {
+    await assert.rejects(
+      run("supply", { name: "Bad qty", quantity: badQty, lat: 19, lng: 72 }),
+      (error) => error.status === 400,
+    );
+    await assert.rejects(
+      run("request", { name: "Bad qty", quantity: badQty, lat: 19, lng: 72 }),
+      (error) => error.status === 400,
+    );
+  }
+
+  // Name & reason length caps must be enforced.
+  await assert.rejects(
+    run("supply", {
+      name: "x".repeat(CONSTRAINTS.maxNameLength + 1),
+      quantity: 10,
+      lat: 19,
+      lng: 72,
+    }),
+    (error) => error.status === 400,
+  );
+  await assert.rejects(
+    run("request", {
+      name: "Valid shelter",
+      quantity: 10,
+      reason: "r".repeat(CONSTRAINTS.maxReasonLength + 1),
+      lat: 19,
+      lng: 72,
+    }),
+    (error) => error.status === 400,
+  );
+
+  // Extra fields injected into body must not persist on records.
+  await run("supply", {
+    name: "Clean depot",
+    quantity: 25,
+    lat: 19.076,
+    lng: 72.8777,
+    reserved: 999,
+    injectedProp: "evil",
+  });
+  await run("volunteer", {
+    name: "Clean volunteer",
+    capacity: 25,
+    radiusKm: 50,
+    lat: 19.076,
+    lng: 72.8777,
+    quantity: 999,
+  });
+  await run("request", {
+    name: "Clean shelter",
+    quantity: 15,
+    urgency: "High",
+    lat: 19.086,
+    lng: 72.8877,
+  });
+
+  const dash = await service.dashboard(sessionId);
+  assert.equal(dash.supplies[0].reserved, 0);
+  assert.equal("injectedProp" in dash.supplies[0], false);
+  assert.equal("quantity" in dash.volunteers[0], false);
+  assert.equal("actions" in dash, false);
+  assert.equal("reserveBasis" in dash, false);
+  assert.equal("expiresAt" in dash, false);
+  assert.equal(dash.summary.priorityVsFifo.criticalPending, 0);
+  assert.equal(dash.proposals[0].candidates.length, 1);
+
+  // Route endpoint returns schematic 3-point route for an offer or delivery.
+  const route = await service.route(sessionId, { id: dash.proposals[0].id });
+  assert.equal(route.mode, "schematic");
+  assert.equal(route.points.length, 3);
+
+  // Lifecycle actions require actionId and reject replays.
+  const acceptRes = await run("accept", { offerId: dash.proposals[0].id });
+  const deliveryId = acceptRes.result.id;
+  await assert.rejects(
+    service.execute(sessionId, "pickup", {
+      deliveryId,
+      volunteerId: acceptRes.result.volunteerId,
+    }),
+    (error) => error.status === 400,
+  );
+
+  const pickupActionId = randomUUID();
+  await run("pickup", { deliveryId, actionId: pickupActionId });
+  await assert.rejects(
+    run("pickup", { deliveryId, actionId: pickupActionId }),
+    (error) => error.status === 409,
+  );
+
+  // Non-object JSON payloads & oversized bodies must fail with 400 / 413.
+  for (const rawBody of ["null", "[]", '"hello"', "123"]) {
+    const res = await testHandler({
+      rawPath: "/session",
+      requestContext: { http: { method: "POST" } },
+      body: rawBody,
+    });
+    assert.equal(res.statusCode, 400);
+  }
+  const bigRes = await testHandler({
+    rawPath: "/session",
+    requestContext: { http: { method: "POST" } },
+    body: JSON.stringify({ pad: "a".repeat(CONSTRAINTS.maxBodyBytes + 100) }),
+  });
+  assert.equal(bigRes.statusCode, 413);
+
+  // Restricted ALLOWED_ORIGIN omits access-control-allow-origin for untrusted origins.
+  const prevAllowed = process.env.ALLOWED_ORIGIN;
+  process.env.ALLOWED_ORIGIN = "https://warmroute.example.com";
+  try {
+    const denied = await testHandler({
+      rawPath: "/health",
+      requestContext: { http: { method: "GET" } },
+      headers: { origin: "https://evil.example.com" },
+    });
+    assert.equal("access-control-allow-origin" in denied.headers, false);
+    const allowed = await testHandler({
+      rawPath: "/health",
+      requestContext: { http: { method: "GET" } },
+      headers: { origin: "https://warmroute.example.com" },
+    });
+    assert.equal(
+      allowed.headers["access-control-allow-origin"],
+      "https://warmroute.example.com",
+    );
+  } finally {
+    if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGIN;
+    else process.env.ALLOWED_ORIGIN = prevAllowed;
+  }
 }
 
 await testAllocationPriorityAndCompetingClaims();
@@ -472,5 +570,6 @@ await testDemandIncreaseDuringTransit();
 await testSessionIsolation();
 await testHttpHandlerAndFixtures();
 await testExpiredSession();
+await testValidationContractsAndHardening();
 
 console.log("All backend allocation and lifecycle tests passed.");

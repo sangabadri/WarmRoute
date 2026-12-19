@@ -1,21 +1,36 @@
-const base = import.meta.env.VITE_API_BASE_URL || "http://localhost:3000";
+const base = (
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  "http://localhost:3000"
+).replace(/\/$/, "");
 
-// All frontend requests pass through this function so session headers,
-// JSON encoding, and backend errors are handled consistently.
-export async function api(path, { sessionId, body } = {}) {
+/**
+ * Send a JSON request to the WarmRoute API with consistent session headers,
+ * cancellation support, and safe non-JSON error handling.
+ */
+export async function api(path, { sessionId, body, signal } = {}) {
   const response = await fetch(`${base}/api${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: {
-      "content-type": "application/json",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(sessionId ? { "x-session-id": sessionId } : {}),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal,
   });
-  const data = response.status === 204 ? {} : await response.json();
+
+  if (response.status === 204) return {};
+
+  const contentType = response.headers.get("content-type") || "";
+  const data = contentType.includes("application/json")
+    ? await response.json()
+    : { error: (await response.text()).slice(0, 160) || "Unexpected response" };
+
   if (!response.ok) {
     const error = new Error(data.error || "Request failed");
     error.status = response.status;
     throw error;
   }
+
   return data;
 }
