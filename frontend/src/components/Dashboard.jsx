@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { projectDashboard } from "../viewModel";
 import DeliveriesPage from "./DeliveriesPage";
 import InventoryLedger from "./InventoryLedger";
 import MapView from "./MapView";
@@ -7,88 +9,106 @@ import RequestProgressList from "./RequestProgressList";
 import ReservePanel from "./ReservePanel";
 import VolunteerDeliveries from "./VolunteerDeliveries";
 
-export default function Dashboard({
-  page,
-  data,
-  mutate,
-  pendingKey,
-  routeState,
-  onShowRoute,
-  onClearRoute,
-}) {
-  return (
-    <main className="content">
-      {page === "Overview" && (
-        <OverviewPage
-          data={data}
-          mutate={mutate}
-          pendingKey={pendingKey}
-          routeState={routeState}
-          onClearRoute={onClearRoute}
-        />
-      )}
+export default function Dashboard({ pageId, data, busy, routeState, actions }) {
+  const view = useMemo(() => projectDashboard(data), [data]);
 
-      {(page === "Supply Provider" ||
-        page === "Requester" ||
-        page === "Volunteer") && (
-        <RegisterSection
-          key={page}
-          page={page}
-          data={data}
-          mutate={mutate}
-          pendingKey={pendingKey}
-          routeState={routeState}
-          onClearRoute={onClearRoute}
-        />
-      )}
+  const renderRegister = (entityType) => (
+    <RegisterSection
+      key={entityType}
+      entityType={entityType}
+      data={data}
+      constraints={view.constraints}
+      isSubmitting={busy.registering.has(entityType)}
+      routeState={routeState}
+      onRegister={(payload) => actions.register(entityType, payload)}
+      onClearRoute={actions.clearRoute}
+    />
+  );
 
-      {page === "Supply Provider" && <InventoryLedger data={data} />}
-
-      {page === "Requester" && (
-        <RequestProgressList
-          data={data}
-          mutate={mutate}
-          pendingKey={pendingKey}
-        />
-      )}
-
-      {page === "Volunteer" && (
-        <VolunteerDeliveries
-          data={data}
-          mutate={mutate}
-          pendingKey={pendingKey}
-          onShowRoute={onShowRoute}
-        />
-      )}
-
-      {page === "Inventory" && (
+  let content;
+  switch (pageId) {
+    case "supply":
+      content = (
+        <>
+          {renderRegister("supply")}
+          <InventoryLedger rows={view.ledgerRows} />
+        </>
+      );
+      break;
+    case "request":
+      content = (
+        <>
+          {renderRegister("request")}
+          <RequestProgressList
+            requests={view.requests}
+            constraints={view.constraints}
+            increasingIds={busy.increasing}
+            onIncrease={actions.increaseRequest}
+          />
+        </>
+      );
+      break;
+    case "volunteer":
+      content = (
+        <>
+          {renderRegister("volunteer")}
+          <VolunteerDeliveries
+            offers={view.offers}
+            activeDeliveries={view.activeDeliveries}
+            busy={busy}
+            onDeliveryAction={actions.deliveryAction}
+            onShowRoute={actions.showRoute}
+          />
+        </>
+      );
+      break;
+    case "inventory":
+      content = (
         <>
           <ReservePanel
-            data={data}
-            pendingKey={pendingKey}
-            onChange={(percent) =>
-              mutate("/reserve", { percent }, { key: "/reserve" })
-            }
+            summary={view.summary}
+            reservePercent={view.reservePercent}
+            maxReservePercent={view.constraints.maxReservePercent}
+            isPending={busy.reserving}
+            onChange={actions.setReserve}
           />
-          <InventoryLedger data={data} />
+          <InventoryLedger rows={view.ledgerRows} />
           <MapView
             data={data}
             routeState={routeState}
-            onClearRoute={onClearRoute}
+            onClearRoute={actions.clearRoute}
           />
         </>
-      )}
-
-      {page === "Deliveries" && (
+      );
+      break;
+    case "deliveries":
+      content = (
         <DeliveriesPage
           data={data}
-          mutate={mutate}
-          pendingKey={pendingKey}
+          items={view.boardItems}
+          busy={busy}
           routeState={routeState}
-          onShowRoute={onShowRoute}
-          onClearRoute={onClearRoute}
+          onReplan={actions.replan}
+          onDeliveryAction={actions.deliveryAction}
+          onShowRoute={actions.showRoute}
+          onClearRoute={actions.clearRoute}
         />
-      )}
-    </main>
-  );
+      );
+      break;
+    case "overview":
+    default:
+      content = (
+        <OverviewPage
+          data={data}
+          view={view}
+          busy={busy}
+          routeState={routeState}
+          onReplan={actions.replan}
+          onReserve={actions.setReserve}
+          onClearRoute={actions.clearRoute}
+        />
+      );
+  }
+
+  return <main className="content">{content}</main>;
 }

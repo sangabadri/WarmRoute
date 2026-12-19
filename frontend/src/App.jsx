@@ -2,33 +2,28 @@ import { useState } from "react";
 import Sidebar from "./components/Sidebar";
 import Navbar from "./components/Navbar";
 import Dashboard from "./components/Dashboard";
+import { FIXTURE_ACTIONS, PAGE_BY_ID } from "./constants";
 import { useDashboard } from "./hooks/useDashboard";
 
 export default function App() {
-  const [page, setPage] = useState("Overview");
-  const {
-    sessionId,
-    data,
-    errorInfo,
-    pendingKey,
-    routeState,
-    refresh,
-    mutate,
-    loadFixture,
-    showRoute,
-    clearRoute,
-  } = useDashboard();
+  const [pageId, setPageId] = useState("overview");
+  const { sessionId, data, errorInfo, busy, routeState, actions } = useDashboard();
+
+  const handlePageChange = (nextPageId) => {
+    setPageId(nextPageId);
+    actions.clearRoute();
+  };
 
   return (
     <div className="app">
-      <Sidebar page={page} onChange={setPage} />
+      <Sidebar pageId={pageId} onChange={handlePageChange} />
       <div className="main">
         <Navbar
-          page={page}
+          pageLabel={PAGE_BY_ID[pageId]?.label || "Overview"}
           sessionId={sessionId}
-          pendingKey={pendingKey}
-          onRefresh={refresh}
-          onLoadFixture={loadFixture}
+          sessionBusy={busy.session}
+          onRefresh={actions.refresh}
+          onLoadFixture={actions.loadFixture}
         />
 
         {errorInfo && (
@@ -40,9 +35,11 @@ export default function App() {
             <button
               type="button"
               className="light"
-              disabled={Boolean(pendingKey)}
+              disabled={busy.session}
               onClick={
-                errorInfo.status === 401 ? () => loadFixture("empty") : refresh
+                errorInfo.status === 401
+                  ? () => actions.loadFixture("empty")
+                  : actions.refresh
               }
             >
               {errorInfo.status === 401 ? "Start new session" : "Refresh"}
@@ -52,13 +49,11 @@ export default function App() {
 
         {data ? (
           <Dashboard
-            page={page}
+            pageId={pageId}
             data={data}
-            mutate={mutate}
-            pendingKey={pendingKey}
+            busy={busy}
             routeState={routeState}
-            onShowRoute={showRoute}
-            onClearRoute={clearRoute}
+            actions={actions}
           />
         ) : errorInfo ? (
           <main className="content">
@@ -69,26 +64,22 @@ export default function App() {
                 session.
               </p>
               <div className="actions">
-                <button
-                  type="button"
-                  disabled={Boolean(pendingKey)}
-                  onClick={() => loadFixture("shortage")}
-                >
-                  Load shortage demo
-                </button>
-                <button
-                  type="button"
-                  className="light"
-                  disabled={Boolean(pendingKey)}
-                  onClick={() => loadFixture("surplus")}
-                >
-                  Load surplus demo
-                </button>
+                {FIXTURE_ACTIONS.map((fixture, index) => (
+                  <button
+                    key={fixture.id}
+                    type="button"
+                    className={index === 0 ? undefined : "light"}
+                    disabled={busy.session}
+                    onClick={() => actions.loadFixture(fixture.id)}
+                  >
+                    {fixture.label}
+                  </button>
+                ))}
                 <button
                   type="button"
                   className="light"
-                  disabled={Boolean(pendingKey)}
-                  onClick={() => loadFixture("empty")}
+                  disabled={busy.session}
+                  onClick={() => actions.loadFixture("empty")}
                 >
                   New blank session
                 </button>

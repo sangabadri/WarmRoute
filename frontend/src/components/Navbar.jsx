@@ -1,41 +1,38 @@
+import { FIXTURE_ACTIONS } from "../constants";
+
 export default function Navbar({
-  page,
+  pageLabel,
   sessionId,
-  pendingKey,
+  sessionBusy,
   onRefresh,
   onLoadFixture,
 }) {
-  const busy = Boolean(pendingKey);
-
   return (
     <header className="top">
       <div>
         <small>WORKSPACE</small>
-        <h2>{page}</h2>
+        <h2>{pageLabel}</h2>
       </div>
       <span className="session">
-        {sessionId ? `● Session active · ${sessionId.slice(0, 8)}` : "○ No active session"}
+        {sessionId
+          ? `● Session active · ${sessionId.slice(0, 8)}`
+          : "○ No active session"}
       </span>
+      {FIXTURE_ACTIONS.map((fixture) => (
+        <button
+          key={fixture.id}
+          type="button"
+          className="light"
+          disabled={sessionBusy}
+          onClick={() => onLoadFixture(fixture.id)}
+        >
+          {fixture.label}
+        </button>
+      ))}
       <button
         type="button"
         className="light"
-        disabled={busy}
-        onClick={() => onLoadFixture("shortage")}
-      >
-        Load shortage demo
-      </button>
-      <button
-        type="button"
-        className="light"
-        disabled={busy}
-        onClick={() => onLoadFixture("surplus")}
-      >
-        Load surplus demo
-      </button>
-      <button
-        type="button"
-        className="light"
-        disabled={busy}
+        disabled={sessionBusy}
         onClick={onRefresh}
       >
         ↻ Refresh

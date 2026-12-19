@@ -1,30 +1,27 @@
 import DeliveryCard from "./DeliveryCard";
 
 export default function VolunteerDeliveries({
-  data,
-  mutate,
-  pendingKey,
+  offers,
+  activeDeliveries,
+  busy,
+  onDeliveryAction,
   onShowRoute,
 }) {
-  const activeDeliveries = (data?.deliveries || []).filter(
-    (d) => d.status !== "Cancelled",
-  );
-
   return (
     <>
       <section className="card">
         <h3>Delivery opportunities</h3>
-        {!data?.proposals?.length ? (
+        {!offers.length ? (
           <p className="empty">No feasible uncommitted offers right now.</p>
         ) : (
           <div className="deliverygrid">
-            {data.proposals.map((p) => (
+            {offers.map((offer) => (
               <DeliveryCard
-                key={p.id}
-                d={p}
-                data={data}
-                mutate={mutate}
-                pendingKey={pendingKey}
+                key={offer.id}
+                delivery={offer}
+                activeAction={busy.acting.get(offer.id) || null}
+                isLoadingRoute={busy.loadingRoute.has(offer.id)}
+                onAction={onDeliveryAction}
                 onShowRoute={onShowRoute}
               />
             ))}
@@ -36,13 +33,13 @@ export default function VolunteerDeliveries({
         <section className="card">
           <h3>Active &amp; completed deliveries</h3>
           <div className="deliverygrid">
-            {activeDeliveries.map((d) => (
+            {activeDeliveries.map((delivery) => (
               <DeliveryCard
-                key={d.id}
-                d={d}
-                data={data}
-                mutate={mutate}
-                pendingKey={pendingKey}
+                key={delivery.id}
+                delivery={delivery}
+                activeAction={busy.acting.get(delivery.id) || null}
+                isLoadingRoute={busy.loadingRoute.has(delivery.id)}
+                onAction={onDeliveryAction}
                 onShowRoute={onShowRoute}
               />
             ))}

@@ -1,52 +1,19 @@
 import { useState } from "react";
+import { COORD_FIELDS, REGISTER_SPECS, parseRegisterPayload } from "../formSpecs";
 import MapView from "./MapView";
 
-function getRegisterConfig(constraints = {}) {
-  const maxNameLength = constraints.maxNameLength ?? 120;
-  const maxQuantity = constraints.maxQuantity ?? 100000;
-  const maxRadiusKm = constraints.maxRadiusKm ?? 1000;
-
-  return {
-    "Supply Provider": {
-      path: "/supplies",
-      submitLabel: "Add supply",
-      fields: [
-        { name: "name", label: "Collection point", type: "text", maxLength: maxNameLength },
-        { name: "quantity", label: "Quantity", type: "number", min: 1, max: maxQuantity, step: "1" },
-      ],
-    },
-    Requester: {
-      path: "/requests",
-      submitLabel: "Add request",
-      hasUrgencyAndReason: true,
-      fields: [
-        { name: "name", label: "Shelter name", type: "text", maxLength: maxNameLength },
-        { name: "quantity", label: "Quantity", type: "number", min: 1, max: maxQuantity, step: "1" },
-      ],
-    },
-    Volunteer: {
-      path: "/volunteers",
-      submitLabel: "Add volunteer",
-      fields: [
-        { name: "name", label: "Volunteer name", type: "text", maxLength: maxNameLength },
-        { name: "capacity", label: "Capacity", type: "number", min: 1, max: maxQuantity, step: "1" },
-        { name: "radiusKm", label: "Radius km", type: "number", min: 0.5, max: maxRadiusKm, step: "0.5" },
-      ],
-    },
-  };
-}
-
 export default function RegisterSection({
-  page,
+  entityType,
   data,
-  mutate,
-  pendingKey,
+  constraints,
+  isSubmitting,
   routeState,
+  onRegister,
   onClearRoute,
 }) {
   const [coords, setCoords] = useState({ lat: "", lng: "" });
-  const config = getRegisterConfig(data?.constraints)[page];
-  if (!config) return null;
+  const spec = REGISTER_SPECS[entityType];
+  if (!spec) return null;
 
   const selectedPin =
     coords.lat !== "" &&
@@ -59,15 +26,11 @@ export default function RegisterSection({
   const submit = async (event) => {
     event.preventDefault();
     const formElement = event.currentTarget;
-    const form = Object.fromEntries(new FormData(formElement));
-    for (const key of ["quantity", "capacity", "radiusKm", "lat", "lng"]) {
-      if (form[key]) form[key] = Number(form[key]);
-    }
-    if (config.hasUrgencyAndReason) {
-      form.urgency = form.urgency || "Normal";
-    }
-
-    const updated = await mutate(config.path, form, { key: config.path });
+    const payload = parseRegisterPayload(
+      entityType,
+      Object.fromEntries(new FormData(formElement)),
+    );
+    const updated = await onRegister(payload);
     if (updated) {
       formElement.reset();
       setCoords({ lat: "", lng: "" });
@@ -78,27 +41,28 @@ export default function RegisterSection({
     <div className="columns">
       <section className="card">
         <small className="eyebrow">REGISTER</small>
-        <h3>{page}</h3>
+        <h3>{spec.title}</h3>
         <p>Click the map to fill location coordinates.</p>
         <form onSubmit={submit}>
-          {config.fields.map((field) => (
+          {spec.fields.map((field) => (
             <label className="field" key={field.name}>
               {field.label}
               <input
                 name={field.name}
                 type={field.type}
                 min={field.min}
-                max={field.max}
+                max={field.maxKey ? constraints[field.maxKey] : undefined}
                 step={field.step}
-                maxLength={field.maxLength}
+                maxLength={
+                  field.maxLengthKey
+                    ? constraints[field.maxLengthKey]
+                    : undefined
+                }
                 required
               />
             </label>
           ))}
-          {[
-            { name: "lat", label: "Latitude", min: -90, max: 90 },
-            { name: "lng", label: "Longitude", min: -180, max: 180 },
-          ].map((coordField) => (
+          {COORD_FIELDS.map((coordField) => (
             <label className="field" key={coordField.name}>
               {coordField.label}
               <input
@@ -108,39 +72,34 @@ export default function RegisterSection({
                 min={coordField.min}
                 max={coordField.max}
                 value={coords[coordField.name]}
-                onChange={(e) =>
+                onChange={(event) =>
                   setCoords((prev) => ({
                     ...prev,
-                    [coordField.name]: e.target.value,
+                    [coordField.name]: event.target.value,
                   }))
                 }
                 required
               />
             </label>
           ))}
-          {config.hasUrgencyAndReason && (
+          {spec.hasUrgencyAndReason && (
             <>
               <label className="field">
                 Urgency
                 <select name="urgency" defaultValue="Normal">
-                  {(data?.constraints?.urgencies || ["Critical", "High", "Normal"]).map(
-                    (urgency) => (
-                      <option key={urgency}>{urgency}</option>
-                    ),
-                  )}
+                  {constraints.urgencies.map((urgency) => (
+                    <option key={urgency}>{urgency}</option>
+                  ))}
                 </select>
               </label>
               <label className="field">
                 Reason
-                <input
-                  name="reason"
-                  maxLength={data?.constraints?.maxReasonLength ?? 280}
-                />
+                <input name="reason" maxLength={constraints.maxReasonLength} />
               </label>
             </>
           )}
-          <button type="submit" disabled={Boolean(pendingKey)}>
-            {config.submitLabel}
+          <button type="submit" disabled={isSubmitting}>
+            {spec.submitLabel}
           </button>
         </form>
       </section>
@@ -149,9 +108,9 @@ export default function RegisterSection({
         selectedPin={selectedPin}
         routeState={routeState}
         onClearRoute={onClearRoute}
-        showRadius={page === "Volunteer"}
-        onPick={(p) =>
-          setCoords({ lat: p.lat.toFixed(5), lng: p.lng.toFixed(5) })
+        showRadius={entityType === "volunteer"}
+        onPick={(point) =>
+          setCoords({ lat: point.lat.toFixed(5), lng: point.lng.toFixed(5) })
         }
       />
     </div>

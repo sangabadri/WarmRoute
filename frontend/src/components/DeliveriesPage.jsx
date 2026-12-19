@@ -3,14 +3,14 @@ import MapView from "./MapView";
 
 export default function DeliveriesPage({
   data,
-  mutate,
-  pendingKey,
+  items,
+  busy,
   routeState,
+  onReplan,
+  onDeliveryAction,
   onShowRoute,
   onClearRoute,
 }) {
-  const items = [...(data?.proposals || []), ...(data?.deliveries || [])];
-
   return (
     <>
       <div className="welcome">
@@ -18,12 +18,8 @@ export default function DeliveriesPage({
           <small className="eyebrow">DELIVERY BOARD</small>
           <h1>Offers &amp; active deliveries</h1>
         </div>
-        <button
-          type="button"
-          disabled={Boolean(pendingKey)}
-          onClick={() => mutate("/plan", {}, { key: "/plan" })}
-        >
-          {pendingKey === "/plan" ? "Refreshing…" : "Refresh offers"}
+        <button type="button" disabled={busy.replanning} onClick={onReplan}>
+          {busy.replanning ? "Refreshing…" : "Refresh offers"}
         </button>
       </div>
 
@@ -36,13 +32,13 @@ export default function DeliveriesPage({
         </section>
       ) : (
         <div className="deliverygrid">
-          {items.map((d) => (
+          {items.map((item) => (
             <DeliveryCard
-              key={d.id}
-              d={d}
-              data={data}
-              mutate={mutate}
-              pendingKey={pendingKey}
+              key={item.id}
+              delivery={item}
+              activeAction={busy.acting.get(item.id) || null}
+              isLoadingRoute={busy.loadingRoute.has(item.id)}
+              onAction={onDeliveryAction}
               onShowRoute={onShowRoute}
             />
           ))}

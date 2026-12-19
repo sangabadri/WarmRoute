@@ -11,6 +11,7 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { projectMapGeometry } from "../mapGeometry";
 
 const DEFAULT_CENTER = [18.2, 75.6];
 const DEFAULT_ZOOM = 6;
@@ -29,8 +30,8 @@ const PIN_ICONS = Object.fromEntries(
 
 function Picker({ onPick }) {
   useMapEvents({
-    click(e) {
-      onPick?.(e.latlng);
+    click(event) {
+      onPick?.(event.latlng);
     },
   });
   return null;
@@ -49,41 +50,13 @@ function FitBounds({ boundsKey, coordinates }) {
       return;
     }
 
-    map.fitBounds(L.latLngBounds(coordinates), { padding: [36, 36], maxZoom: 14 });
+    map.fitBounds(L.latLngBounds(coordinates), {
+      padding: [36, 36],
+      maxZoom: 14,
+    });
   }, [boundsKey, coordinates, map]);
 
   return null;
-}
-
-/** Spread overlapping markers at identical coordinates so each pin remains clickable. */
-function spreadMarkers(items) {
-  const buckets = new Map();
-  for (const item of items) {
-    const key = `${item.location.lat.toFixed(4)}:${item.location.lng.toFixed(4)}`;
-    const group = buckets.get(key) || [];
-    group.push(item);
-    buckets.set(key, group);
-  }
-
-  const out = [];
-  for (const group of buckets.values()) {
-    group.forEach((item, index) => {
-      if (group.length === 1) {
-        out.push({ ...item, displayPos: [item.location.lat, item.location.lng] });
-        return;
-      }
-      const angle = (2 * Math.PI * index) / group.length;
-      const offset = 0.00045;
-      out.push({
-        ...item,
-        displayPos: [
-          item.location.lat + Math.sin(angle) * offset,
-          item.location.lng + Math.cos(angle) * offset,
-        ],
-      });
-    });
-  }
-  return out;
 }
 
 export default function MapView({
@@ -94,37 +67,11 @@ export default function MapView({
   onClearRoute,
   showRadius = false,
 }) {
-  const points = useMemo(() => {
-    const raw = [
-      ...(data?.supplies || []).map((x) => ({
-        ...x,
-        color: "green",
-        kind: "Supply",
-      })),
-      ...(data?.requests || []).map((x) => ({
-        ...x,
-        color: x.urgency.toLowerCase(),
-        kind: `${x.urgency} request`,
-      })),
-      ...(data?.volunteers || []).map((x) => ({
-        ...x,
-        color: "blue",
-        kind: "Volunteer",
-      })),
-    ];
-    return spreadMarkers(raw);
-  }, [data]);
-
-  const speedKmh = data?.constraints?.assumedSpeedKmh ?? 25;
-  const polylinePoints = routeState?.points?.length
-    ? routeState.points.map((p) => [p.lat, p.lng])
-    : null;
-
-  const boundsCoordinates = useMemo(
-    () => points.map((p) => p.displayPos),
-    [points],
-  );
-  const boundsKey = `${data?.sessionId || "none"}:${points.length}`;
+  const { pins, radii, polyline, routeSummary, boundsKey, boundsCoordinates } =
+    useMemo(
+      () => projectMapGeometry({ data, routeState, showRadius }),
+      [data, routeState, showRadius],
+    );
 
   return (
     <div className="map-wrap">
@@ -141,34 +88,31 @@ export default function MapView({
         <Picker onPick={onPick} />
         <FitBounds boundsKey={boundsKey} coordinates={boundsCoordinates} />
 
-        {showRadius &&
-          (data?.volunteers || [])
-            .filter((v) => v.available)
-            .map((v) => (
-              <Circle
-                key={`radius-${v.id}`}
-                center={[v.location.lat, v.location.lng]}
-                radius={v.radiusKm * 1000}
-                pathOptions={{
-                  color: "#3c78c4",
-                  weight: 1,
-                  dashArray: "4 4",
-                  fillOpacity: 0.04,
-                }}
-              />
-            ))}
+        {radii.map((radius) => (
+          <Circle
+            key={`radius-${radius.id}`}
+            center={radius.center}
+            radius={radius.radiusMeters}
+            pathOptions={{
+              color: "#3c78c4",
+              weight: 1,
+              dashArray: "4 4",
+              fillOpacity: 0.04,
+            }}
+          />
+        ))}
 
-        {points.map((p) => (
+        {pins.map((pin) => (
           <Marker
-            key={`${p.kind}-${p.id}`}
-            position={p.displayPos}
-            icon={PIN_ICONS[p.color] || PIN_ICONS.normal}
-            alt={`${p.kind}: ${p.name}`}
+            key={`${pin.kind}-${pin.id}`}
+            position={pin.displayPos}
+            icon={PIN_ICONS[pin.color] || PIN_ICONS.normal}
+            alt={`${pin.kind}: ${pin.name}`}
           >
             <Popup>
-              <b>{p.name}</b>
+              <b>{pin.name}</b>
               <br />
-              {p.kind}
+              {pin.kind}
             </Popup>
           </Marker>
         ))}
@@ -183,17 +127,17 @@ export default function MapView({
           </Marker>
         )}
 
-        {polylinePoints && (
+        {polyline && (
           <Polyline
-            positions={polylinePoints}
+            positions={polyline}
             pathOptions={{
               color: "#7950c8",
               weight: 4,
-              dashArray: routeState?.mode === "road" ? undefined : "8 8",
+              dashArray: routeSummary.isRoad ? undefined : "8 8",
             }}
           >
             <Popup>
-              {routeState?.mode === "road"
+              {routeSummary.isRoad
                 ? "Road route"
                 : "Schematic route · straight-line estimate"}
             </Popup>
@@ -201,14 +145,12 @@ export default function MapView({
         )}
       </MapContainer>
 
-      {routeState && (
+      {routeSummary && (
         <div className="route-bar">
           <span>
-            {routeState.mode === "road"
-              ? "Road route"
-              : "Schematic straight-line route"}
-            : <b>{routeState.distanceKm} km</b> · <b>{routeState.etaMinutes} min</b>
-            {routeState.mode !== "road" ? ` at ${speedKmh} km/h` : ""}
+            {routeSummary.label}: <b>{routeSummary.distanceKm} km</b> ·{" "}
+            <b>{routeSummary.etaMinutes} min</b>
+            {routeSummary.speedNote}
           </span>
           {onClearRoute && (
             <button type="button" className="light" onClick={onClearRoute}>

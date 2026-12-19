@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { assertInvariants, planAllocations } from "./core.mjs";
+import { assertInvariants, planAllocations } from "./domain.mjs";
 
 const CENTER_COUNT = 100;
 const STOCK_PER_SUPPLY = 10;

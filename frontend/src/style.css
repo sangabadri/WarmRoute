@@ -1,7 +1,21 @@
 :root {
-  font-family: "DM Sans", sans-serif;
-  color: #22322f;
-  background: #f4f7f5;
+  --font-body: "DM Sans", sans-serif;
+  --font-display: Manrope, sans-serif;
+  --ink: #22322f;
+  --ink-muted: #4c6258;
+  --ink-heading: #254a3e;
+  --surface: #f4f7f5;
+  --surface-soft: #eff5f1;
+  --border: #e8eeea;
+  --border-subtle: #edf1ee;
+  --brand: #247457;
+  --brand-hover: #1a6047;
+  --sidebar-bg: #183c34;
+  --sidebar-active: #2c564b;
+  --sidebar-mint: #b7d2c6;
+  font-family: var(--font-body);
+  color: var(--ink);
+  background: var(--surface);
   font-synthesis: none;
 }
 * {
@@ -11,7 +25,7 @@ body {
   margin: 0;
 }
 :is(button, a, input, select):focus-visible {
-  outline: 2px solid #247457;
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 .sidebar button:focus-visible {
@@ -26,7 +40,7 @@ body {
   width: 240px;
   max-height: 100vh;
   overflow-y: auto;
-  background: #183c34;
+  background: var(--sidebar-bg);
   color: white;
   padding: 27px 16px;
   display: flex;
@@ -36,7 +50,7 @@ body {
   display: flex;
   align-items: center;
   gap: 11px;
-  font: 700 17px Manrope;
+  font: 700 17px var(--font-display);
   margin: 0 5px 36px;
 }
 .brand > span {
@@ -52,9 +66,9 @@ body {
 }
 .brand small {
   display: block;
-  font: 600 9px "DM Sans";
+  font: 600 9px var(--font-body);
   letter-spacing: 1.2px;
-  color: #b7d2c6;
+  color: var(--sidebar-mint);
   margin-top: 4px;
 }
 .navlabel,
@@ -62,11 +76,11 @@ body {
   font-size: 10px;
   letter-spacing: 1.15px;
   font-weight: 700;
-  color: #4c6258;
+  color: var(--ink-muted);
 }
 .navlabel {
   margin: 0 10px 13px;
-  color: #b7d2c6;
+  color: var(--sidebar-mint);
 }
 .nav {
   border: 0;
@@ -85,12 +99,12 @@ body {
 }
 .nav.active,
 .nav:hover {
-  background: #2c564b;
+  background: var(--sidebar-active);
   color: white;
 }
 .sidefoot {
   margin-top: auto;
-  color: #b7d2c6;
+  color: var(--sidebar-mint);
   font-size: 11px;
   line-height: 1.8;
   padding: 12px;
@@ -99,40 +113,46 @@ body {
   margin-left: 240px;
 }
 .top {
-  min-height: 83px;
+  min-height: 76px;
   background: white;
-  border-bottom: 1px solid #e8eeea;
+  border-bottom: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  padding: 12px 36px;
-  gap: 12px 16px;
+  padding: 12px 24px;
+  gap: 10px 12px;
 }
 .top > div {
   margin-right: auto;
+  min-width: 110px;
 }
 .top small {
   font-size: 10px;
   letter-spacing: 1px;
-  color: #4c6258;
+  color: var(--ink-muted);
 }
 .top h2 {
-  font: 700 17px Manrope;
+  font: 700 17px var(--font-display);
   margin: 3px 0;
 }
 .session {
   font-size: 12px;
   color: #3f5c52;
+  white-space: nowrap;
+}
+.top button {
+  padding: 9px 12px;
+  white-space: nowrap;
 }
 .session:first-letter {
-  color: #247457;
+  color: var(--brand);
 }
 button {
   border: 0;
   border-radius: 7px;
-  background: #247457;
+  background: var(--brand);
   color: white;
-  font: 600 12px "DM Sans";
+  font: 600 12px var(--font-body);
   padding: 11px 15px;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -142,10 +162,10 @@ button:disabled {
   cursor: not-allowed;
 }
 button:not(:disabled):hover {
-  background: #1a6047;
+  background: var(--brand-hover);
 }
 button.light {
-  background: #eff5f1;
+  background: var(--surface-soft);
   color: #214a3c;
 }
 button.light:not(:disabled):hover {
@@ -166,12 +186,12 @@ button.light:not(:disabled):hover {
   margin-bottom: 22px;
 }
 .welcome h1 {
-  font: 800 27px Manrope;
+  font: 800 27px var(--font-display);
   margin: 6px 0;
 }
 .welcome p,
 .card p {
-  color: #4c6258;
+  color: var(--ink-muted);
   font-size: 13px;
   margin: 7px 0;
 }
@@ -184,7 +204,7 @@ button.light:not(:disabled):hover {
 .card,
 .stat {
   background: white;
-  border: 1px solid #e8eeea;
+  border: 1px solid var(--border);
   border-radius: 11px;
   box-shadow: 0 2px 8px #1a45340a;
   padding: 20px;
@@ -196,13 +216,13 @@ button.light:not(:disabled):hover {
 }
 .stat small {
   display: block;
-  color: #4c6258;
+  color: var(--ink-muted);
   font-size: 11px;
   min-height: 25px;
 }
 .stat strong {
-  font: 700 23px Manrope;
-  color: #254a3e;
+  font: 700 23px var(--font-display);
+  color: var(--ink-heading);
 }
 .map-wrap {
   margin: 17px 0 20px;
@@ -233,7 +253,7 @@ button.light:not(:disabled):hover {
   gap: 10px 16px;
   margin-top: 10px;
   font-size: 12px;
-  color: #4c6258;
+  color: var(--ink-muted);
 }
 .map-legend span {
   display: inline-flex;
@@ -265,7 +285,7 @@ button.light:not(:disabled):hover {
 }
 .reserve h3,
 .card h3 {
-  font: 700 16px Manrope;
+  font: 700 16px var(--font-display);
   margin: 6px 0;
 }
 .reserve label {
@@ -276,7 +296,7 @@ button.light:not(:disabled):hover {
 .reserve input {
   display: block;
   width: 100%;
-  accent-color: #247457;
+  accent-color: var(--brand);
   margin-top: 12px;
 }
 .reservefacts {
@@ -284,9 +304,9 @@ button.light:not(:disabled):hover {
   display: flex;
   flex-wrap: wrap;
   gap: 14px 35px;
-  border-top: 1px solid #edf1ee;
+  border-top: 1px solid var(--border-subtle);
   padding-top: 14px;
-  color: #4c6258;
+  color: var(--ink-muted);
   font-size: 12px;
 }
 .reservefacts b {
@@ -310,13 +330,13 @@ button.light:not(:disabled):hover {
   font-size: 12px;
 }
 .tablewrap th {
-  color: #4c6258;
+  color: var(--ink-muted);
   font-weight: 600;
 }
 .tablewrap th,
 .tablewrap td {
   padding: 12px;
-  border-bottom: 1px solid #edf1ee;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .empty {
   padding: 20px;
@@ -342,7 +362,7 @@ button.light:not(:disabled):hover {
 .field {
   display: block;
   font-size: 12px;
-  color: #4c6258;
+  color: var(--ink-muted);
   margin: 13px 0;
 }
 .field input,
@@ -354,8 +374,8 @@ button.light:not(:disabled):hover {
   border: 1px solid #9db3a6;
   border-radius: 6px;
   background: white;
-  color: #22322f;
-  font: 14px "DM Sans";
+  color: var(--ink);
+  font: 14px var(--font-body);
 }
 .deliverygrid {
   display: grid;
@@ -363,7 +383,7 @@ button.light:not(:disabled):hover {
   gap: 12px;
 }
 .request-progress {
-  border-top: 1px solid #edf1ee;
+  border-top: 1px solid var(--border-subtle);
   padding: 10px 0 14px;
 }
 .increase-form {
@@ -394,13 +414,13 @@ button.light:not(:disabled):hover {
   gap: 6px;
 }
 .delivery h4 {
-  font: 700 14px Manrope;
+  font: 700 14px var(--font-display);
   margin: 14px 0 5px;
 }
 .delivery p,
 .note {
   font-size: 12px;
-  color: #4c6258;
+  color: var(--ink-muted);
 }
 .tag,
 .status {

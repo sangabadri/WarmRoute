@@ -1,70 +1,91 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { CONSTRAINTS, pendingFor } from "./core.mjs";
-import { createHandler, createMemoryStore, handle } from "./index.mjs";
+import { test } from "node:test";
+import {
+  CONSTRAINTS,
+  applyOperation,
+  assertInvariants,
+  createSessionState,
+  pendingFor,
+} from "./domain.mjs";
+import { createHandler } from "./http.mjs";
+import { handle } from "./index.mjs";
 import { createService } from "./service.mjs";
+import { createDynamoStore, createMemoryStore } from "./stores.mjs";
+import { createSessionClient } from "../frontend/src/session.js";
+import { parseIncreasePayload, parseRegisterPayload } from "../frontend/src/formSpecs.js";
+import { spreadMarkers } from "../frontend/src/mapGeometry.js";
+import { projectDashboard } from "../frontend/src/viewModel.js";
 
-let nowSeconds = Math.floor(Date.now() / 1000);
-const testStore = createMemoryStore({ now: () => nowSeconds });
-const service = createService(testStore, { now: () => nowSeconds });
-const testHandler = createHandler(service);
+function createHarness(options = {}) {
+  let nowSeconds = options.initialNow ?? Math.floor(Date.now() / 1000);
+  const clock = () => nowSeconds;
+  const store = createMemoryStore({ now: clock, maxSessions: options.maxSessions });
+  const service = createService(store, {
+    now: clock,
+    roadRoute: options.roadRoute ?? null,
+  });
+  const http = createHandler(service, { allowedOrigin: options.allowedOrigin });
 
-async function createTestSession() {
-  const { sessionId } = await service.createSession();
+  async function newSession(fixture = "empty") {
+    const initial = await service.createSession(fixture);
+    const { sessionId } = initial;
+
+    return {
+      sessionId,
+      initial,
+      dashboard: () => service.dashboard(sessionId),
+      run: (action, body = {}) => service.execute(sessionId, action, { ...body }),
+      accept: (offer, extra = {}) =>
+        service.execute(sessionId, "accept", {
+          offerId: offer.id,
+          volunteerId: offer.volunteerId,
+          actionId: randomUUID(),
+          ...extra,
+        }),
+      transition: (action, delivery, extra = {}) =>
+        service.execute(sessionId, action, {
+          deliveryId: delivery.id,
+          volunteerId: delivery.volunteerId,
+          actionId: randomUUID(),
+          ...extra,
+        }),
+    };
+  }
 
   return {
-    sessionId,
-    run: async (action, body = {}) => {
-      if (action === "accept") {
-        const dashboard = await service.dashboard(sessionId);
-        const offer = dashboard.proposals.find(
-          (proposal) => proposal.id === body.offerId,
-        );
-        body.volunteerId ??= offer?.volunteerId;
-        body.actionId ??= randomUUID();
-      }
-
-      if (["pickup", "deliver", "cancel"].includes(action)) {
-        const dashboard = await service.dashboard(sessionId);
-        const delivery = dashboard.deliveries.find(
-          (candidate) => candidate.id === body.deliveryId,
-        );
-        body.volunteerId ??= delivery?.volunteerId;
-        body.actionId ??= randomUUID();
-      }
-
-      return service.execute(sessionId, action, body);
+    store,
+    service,
+    http,
+    newSession,
+    advanceSeconds: (seconds) => {
+      nowSeconds += seconds;
     },
   };
 }
 
-async function testAllocationPriorityAndCompetingClaims() {
-  const { sessionId, run } = await createTestSession();
+test("priority allocation and competing claims", async () => {
+  const { newSession } = createHarness();
+  const s = await newSession();
 
-  await run("supply", {
-    name: "Depot",
-    quantity: 60,
-    lat: 40,
-    lng: -74,
-  });
-  await run("request", {
+  await s.run("supply", { name: "Depot", quantity: 60, lat: 40, lng: -74 });
+  await s.run("request", {
     name: "Critical shelter",
     quantity: 40,
     urgency: "Critical",
     lat: 40.01,
     lng: -74,
   });
-  await run("request", {
+  await s.run("request", {
     name: "High-priority shelter",
     quantity: 60,
     urgency: "High",
     lat: 40.02,
     lng: -74,
   });
-
-  for (const volunteerName of ["Volunteer 1", "Volunteer 2"]) {
-    await run("volunteer", {
-      name: volunteerName,
+  for (const name of ["Volunteer 1", "Volunteer 2"]) {
+    await s.run("volunteer", {
+      name,
       capacity: 60,
       radiusKm: 100,
       lat: 40,
@@ -72,297 +93,202 @@ async function testAllocationPriorityAndCompetingClaims() {
     });
   }
 
-  const dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.proposals[0].priority, "Critical");
-  assert.equal(dashboard.proposals[0].quantity, 40);
-  assert.equal(dashboard.proposals[0].etaMinutes, 3);
+  const dash = await s.dashboard();
+  assert.equal(dash.proposals[0].priority, "Critical");
+  assert.equal(dash.proposals[0].quantity, 40);
+  assert.equal(dash.proposals[0].etaMinutes, 3);
+  assert.equal(dash.supplies[0].onHand, 60);
+  assert.equal(dash.summary.free, 60);
 
-  const proposedHighPriorityUnits = dashboard.proposals
+  const highUnits = dash.proposals
     .filter((proposal) => proposal.priority === "High")
     .reduce((total, proposal) => total + proposal.quantity, 0);
+  assert.equal(dash.proposals[0].quantity + highUnits, 60);
 
-  // The total supply is 60, so High requests can only be offered the remainder.
-  assert.equal(dashboard.proposals[0].quantity + proposedHighPriorityUnits, 60);
+  // Critical pending comparison should reflect priority outperforming FIFO on free stock.
+  assert.equal(dash.summary.priorityVsFifo.criticalPending, 40);
+  assert.equal(dash.summary.priorityVsFifo.priorityCritical, 40);
 
-  // Making proposals must not reserve or remove real stock.
-  assert.equal(dashboard.supplies[0].onHand, 60);
-  assert.equal(dashboard.summary.free, 60);
-
-  const firstOffer = dashboard.proposals[0];
-  const competingVolunteer = dashboard.volunteers.find(
+  const firstOffer = dash.proposals[0];
+  const alternate = dash.volunteers.find(
     (volunteer) =>
       volunteer.id !== firstOffer.volunteerId &&
       volunteer.capacity >= firstOffer.quantity,
   );
-  assert(competingVolunteer);
-  const competingClaims = await Promise.allSettled([
-    run("accept", { offerId: firstOffer.id }),
-    run("accept", {
-      offerId: firstOffer.id,
-      volunteerId: competingVolunteer.id,
-    }),
+  assert(alternate);
+
+  const claims = await Promise.allSettled([
+    s.accept(firstOffer),
+    s.accept(firstOffer, { volunteerId: alternate.id }),
   ]);
+  assert.equal(claims.filter((c) => c.status === "fulfilled").length, 1);
+  const rejected = claims.find((c) => c.status === "rejected");
+  assert.equal(rejected.reason.code, "conflict");
 
-  assert.equal(
-    competingClaims.filter((claim) => claim.status === "fulfilled").length,
-    1,
-  );
-  assert.equal(
-    competingClaims.filter((claim) => claim.status === "rejected").length,
-    1,
-  );
+  const after = await s.dashboard();
+  assert.equal(after.deliveries.length, 1);
+  assert(after.supplies[0].reserved <= 60);
+  assert(after.supplies[0].onHand >= 0);
+});
 
-  const rejectedClaim = competingClaims.find(
-    (claim) => claim.status === "rejected",
-  );
-  assert.equal(rejectedClaim.reason.status, 409);
+test("delivery lifecycle and volunteer ownership", async () => {
+  const { newSession } = createHarness();
+  const s = await newSession();
 
-  const stateAfterRace = await service.dashboard(sessionId);
-  assert.equal(stateAfterRace.deliveries.length, 1);
-  assert(stateAfterRace.supplies[0].reserved <= 60);
-  assert(stateAfterRace.supplies[0].onHand >= 0);
-}
-
-async function testDeliveryLifecycle() {
-  const { sessionId, run } = await createTestSession();
-
-  await run("supply", {
-    name: "Lifecycle depot",
-    quantity: 50,
-    lat: 40,
-    lng: -74,
-  });
-  await run("request", {
-    name: "Lifecycle shelter",
-    quantity: 20,
-    lat: 40.01,
-    lng: -74,
-  });
-  await run("volunteer", {
-    name: "Lifecycle volunteer",
+  await s.run("supply", { name: "Depot", quantity: 50, lat: 40, lng: -74 });
+  await s.run("request", { name: "Shelter", quantity: 20, lat: 40.01, lng: -74 });
+  await s.run("volunteer", {
+    name: "Driver",
     capacity: 30,
     radiusKm: 50,
     lat: 40,
     lng: -74,
   });
 
-  let dashboard = await service.dashboard(sessionId);
-  const offer = dashboard.proposals[0];
-
+  const offer = (await s.dashboard()).proposals[0];
   await assert.rejects(
-    run("accept", {
-      offerId: offer.id,
-      volunteerId: "not-this-session",
-      actionId: randomUUID(),
-    }),
-    (error) => error.status === 403,
+    s.accept(offer, { volunteerId: "not-this-session" }),
+    (error) => error.code === "forbidden",
   );
 
-  await run("accept", { offerId: offer.id });
+  const delivery = (await s.accept(offer)).result;
+  assert.equal((await s.dashboard()).supplies[0].reserved, 20);
 
-  dashboard = await service.dashboard(sessionId);
-  const delivery = dashboard.deliveries[0];
-  assert.equal(dashboard.supplies[0].reserved, 20);
+  await s.transition("pickup", delivery);
+  let dash = await s.dashboard();
+  assert.equal(dash.supplies[0].onHand, 30);
+  assert.equal(dash.requests[0].inTransit, 20);
+  await assert.rejects(s.transition("cancel", delivery));
 
-  await run("pickup", { deliveryId: delivery.id });
-  dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.supplies[0].onHand, 30);
-  assert.equal(
-    dashboard.requests.find((request) => request.id === delivery.requestId)
-      .inTransit,
-    20,
-  );
-  await assert.rejects(run("cancel", { deliveryId: delivery.id }));
+  await s.transition("deliver", delivery);
+  dash = await s.dashboard();
+  assert.equal(dash.requests[0].delivered, 20);
+  await assert.rejects(s.transition("deliver", delivery));
+});
 
-  await run("deliver", { deliveryId: delivery.id });
-  dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.requests[0].delivered, 20);
-  await assert.rejects(run("deliver", { deliveryId: delivery.id }));
-}
+test("emergency reserve protects stock for Critical requests", async () => {
+  const { newSession } = createHarness();
+  const s = await newSession("surplus");
 
-async function testEmergencyReserve() {
-  const { sessionId, run } = await createTestSession();
+  assert.equal(s.initial.summary.protected, 30);
+  assert.equal(s.initial.summary.free, 120);
 
-  await run("supply", {
-    name: "Reserve depot",
-    quantity: 150,
-    lat: 41,
-    lng: -73,
-  });
-  await run("request", {
-    name: "Shelter",
-    quantity: 100,
-    lat: 41.01,
-    lng: -73,
-  });
-  await run("volunteer", {
-    name: "Reserve volunteer",
-    capacity: 150,
-    radiusKm: 50,
-    lat: 41,
-    lng: -73,
-  });
-
-  let dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.summary.protected, 30);
-  assert.equal(dashboard.summary.free, 120);
-
-  const normalOffer = dashboard.proposals[0];
+  const normalOffer = s.initial.proposals[0];
   assert.equal(normalOffer.quantity, 100);
-  await run("accept", { offerId: normalOffer.id });
-  dashboard = await service.dashboard(sessionId);
-  const normalDelivery = dashboard.deliveries[0];
-  await run("pickup", { deliveryId: normalDelivery.id });
-  await run("deliver", { deliveryId: normalDelivery.id });
+  const normalDelivery = (await s.accept(normalOffer)).result;
+  await s.transition("pickup", normalDelivery);
+  await s.transition("deliver", normalDelivery);
 
-  dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.supplies[0].onHand, 50);
-  assert.equal(dashboard.summary.protected, 30);
-  assert.equal(dashboard.summary.free, 20);
+  let dash = await s.dashboard();
+  assert.equal(dash.supplies[0].onHand, 50);
+  assert.equal(dash.summary.protected, 30);
+  assert.equal(dash.summary.free, 20);
 
-  await run("request", {
+  await s.run("request", {
     name: "Emergency shelter",
     quantity: 25,
     urgency: "Critical",
-    lat: 41.01,
-    lng: -73,
+    lat: 17.395,
+    lng: 78.4967,
   });
-
-  dashboard = await service.dashboard(sessionId);
-  const criticalOffer = dashboard.proposals.find(
-    (proposal) => proposal.priority === "Critical",
-  );
+  dash = await s.dashboard();
+  const criticalOffer = dash.proposals.find((p) => p.priority === "Critical");
   assert.equal(criticalOffer.quantity, 25);
 
-  await run("accept", { offerId: criticalOffer.id });
-  dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.supplies[0].reserved, 25);
-  assert.equal(dashboard.summary.protected, 25);
-  assert.equal(dashboard.summary.free, 0);
+  await s.accept(criticalOffer);
+  dash = await s.dashboard();
+  assert.equal(dash.supplies[0].reserved, 25);
+  assert.equal(dash.summary.protected, 25);
+  assert.equal(dash.summary.free, 0);
 
-  await run("reserve", { percent: 0 });
-  dashboard = await service.dashboard(sessionId);
-  assert.equal(dashboard.summary.protected, 0);
-  assert.equal(dashboard.summary.free, 25);
-}
+  await s.run("reserve", { percent: 0 });
+  dash = await s.dashboard();
+  assert.equal(dash.summary.protected, 0);
+  assert.equal(dash.summary.free, 25);
+});
 
-async function testCancellationBeforePickup() {
-  const { sessionId, run } = await createTestSession();
+test("cancellation before pickup releases stock and volunteer", async () => {
+  const { newSession } = createHarness();
+  const s = await newSession("surplus");
 
-  await run("supply", {
-    name: "Cancellation depot",
-    quantity: 50,
-    lat: 42,
-    lng: -72,
-  });
-  await run("request", {
-    name: "Cancellation shelter",
-    quantity: 20,
-    lat: 42.01,
-    lng: -72,
-  });
-  await run("volunteer", {
-    name: "Cancellation volunteer",
-    capacity: 30,
-    radiusKm: 50,
-    lat: 42,
-    lng: -72,
-  });
+  const delivery = (await s.accept(s.initial.proposals[0])).result;
+  await s.transition("cancel", delivery);
 
-  let dashboard = await service.dashboard(sessionId);
-  await run("accept", { offerId: dashboard.proposals[0].id });
-  dashboard = await service.dashboard(sessionId);
-  const delivery = dashboard.deliveries[0];
+  const dash = await s.dashboard();
+  assert.equal(dash.supplies[0].reserved, 0);
+  assert.equal(dash.requests[0].reserved, 0);
+  assert.equal(dash.volunteers[0].available, true);
+  assert(dash.proposals.length > 0);
+});
 
-  await run("cancel", { deliveryId: delivery.id });
-  dashboard = await service.dashboard(sessionId);
+test("demand increase while delivery is in transit", async () => {
+  const { newSession } = createHarness();
+  const s = await newSession();
 
-  assert.equal(dashboard.supplies[0].reserved, 0);
-  assert.equal(dashboard.requests[0].reserved, 0);
-  assert.equal(dashboard.volunteers[0].available, true);
-  assert(dashboard.proposals.length > 0);
-}
-
-async function testDemandIncreaseDuringTransit() {
-  const { sessionId, run } = await createTestSession();
-
-  await run("supply", {
-    name: "Mid-route depot",
-    quantity: 60,
-    lat: 44,
-    lng: -70,
-  });
-  await run("request", {
-    name: "Mid-route shelter",
+  await s.run("supply", { name: "Depot", quantity: 60, lat: 44, lng: -70 });
+  await s.run("request", {
+    name: "Shelter",
     quantity: 40,
     urgency: "Critical",
     lat: 44.01,
     lng: -70,
   });
-  await run("volunteer", {
-    name: "First volunteer",
+  await s.run("volunteer", {
+    name: "First",
     capacity: 40,
     radiusKm: 50,
     lat: 44,
     lng: -70,
   });
-  await run("volunteer", {
-    name: "Second volunteer",
+  await s.run("volunteer", {
+    name: "Second",
     capacity: 20,
     radiusKm: 50,
     lat: 44,
     lng: -70,
   });
 
-  let dashboard = await service.dashboard(sessionId);
-  const offer = dashboard.proposals[0];
-  await run("accept", { offerId: offer.id });
-  dashboard = await service.dashboard(sessionId);
-  const activeDelivery = dashboard.deliveries[0];
-  await run("pickup", { deliveryId: activeDelivery.id });
-
-  await run("increaseRequest", {
-    requestId: activeDelivery.requestId,
+  const offer = (await s.dashboard()).proposals[0];
+  const delivery = (await s.accept(offer)).result;
+  await s.transition("pickup", delivery);
+  await s.run("increaseRequest", {
+    requestId: delivery.requestId,
     quantity: 10,
     urgency: "Critical",
   });
 
-  dashboard = await service.dashboard(sessionId);
-  const updatedRequest = dashboard.requests[0];
-  const originalDelivery = dashboard.deliveries.find(
-    (delivery) => delivery.id === activeDelivery.id,
-  );
-
-  assert.equal(updatedRequest.inTransit, 40);
-  assert.equal(pendingFor(updatedRequest), 10);
-  assert.equal(originalDelivery.status, "Picked Up");
+  const dash = await s.dashboard();
+  const updated = dash.requests[0];
+  assert.equal(updated.inTransit, 40);
+  assert.equal(pendingFor(updated), 10);
+  assert.equal(dash.deliveries[0].status, "Picked Up");
   assert(
-    dashboard.proposals.some(
-      (proposal) =>
-        proposal.requestId === updatedRequest.id && proposal.quantity === 10,
+    dash.proposals.some(
+      (p) => p.requestId === updated.id && p.quantity === 10,
     ),
   );
-}
+});
 
-async function testSessionIsolation() {
-  const firstSession = await createTestSession();
-  const secondSession = await createTestSession();
+test("session isolation and expiration", async () => {
+  const harness = createHarness();
+  const first = await harness.newSession();
+  const second = await harness.newSession();
 
-  await firstSession.run("supply", {
-    name: "Private depot",
-    quantity: 10,
-    lat: 43,
-    lng: -71,
-  });
+  await first.run("supply", { name: "Private", quantity: 10, lat: 43, lng: -71 });
+  assert.equal((await second.dashboard()).supplies.length, 0);
+  await assert.rejects(
+    harness.service.dashboard("invalid"),
+    (error) => error.code === "unauthorized",
+  );
 
-  const secondDashboard = await service.dashboard(secondSession.sessionId);
-  assert.equal(secondDashboard.supplies.length, 0);
-  await assert.rejects(service.dashboard("invalid"), (error) => {
-    return error.status === 401;
-  });
-}
+  harness.advanceSeconds(24 * 60 * 60 + 1);
+  await assert.rejects(
+    first.dashboard(),
+    (error) => error.code === "unauthorized" && error.message === "Session expired",
+  );
+});
 
-async function testHttpHandlerAndFixtures() {
+test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
   const health = await handle({
     rawPath: "/health",
     requestContext: { http: { method: "GET" } },
@@ -376,95 +302,136 @@ async function testHttpHandlerAndFixtures() {
   });
   assert.equal(preflight.statusCode, 204);
 
-  const createdSession = await handle({
+  const created = await handle({
     rawPath: "/session",
     requestContext: { http: { method: "POST" } },
     body: JSON.stringify({ fixture: "shortage" }),
   });
-  assert.equal(createdSession.statusCode, 201);
+  assert.equal(created.statusCode, 201);
+  const shortage = JSON.parse(created.body);
 
-  const shortage = JSON.parse(createdSession.body);
-  assert(shortage.sessionId);
-  assert.equal(shortage.supplies[0].onHand, 60);
-  assert.equal(shortage.requests.length, 2);
-  assert(shortage.proposals.length > 0);
-
-  const dashboardResponse = await handle({
+  // Case-insensitive session header lookup works across API Gateway variants.
+  const dashboardRes = await handle({
     rawPath: "/api/dashboard",
     requestContext: { http: { method: "GET" } },
-    headers: { "x-session-id": shortage.sessionId },
+    headers: { "X-SESSION-ID": shortage.sessionId },
   });
-  assert.equal(dashboardResponse.statusCode, 200);
+  assert.equal(dashboardRes.statusCode, 200);
 
-  const invalidFixture = await handle({
+  // HTTP /api/requests/increase path maps cleanly through ACTION_BY_PATH.
+  assert.equal(shortage.summary.priorityVsFifo.fifoCritical, 0);
+  const highReq = shortage.requests.find((r) => r.urgency === "High");
+  const incRes = await handle({
+    rawPath: "/api/requests/increase",
+    requestContext: { http: { method: "POST" } },
+    headers: { "x-session-id": shortage.sessionId },
+    body: JSON.stringify({
+      requestId: highReq.id,
+      quantity: 5,
+      urgency: "Critical",
+    }),
+  });
+  assert.equal(incRes.statusCode, 200);
+  assert.equal(
+    JSON.parse(incRes.body).dashboard.requests.find((r) => r.id === highReq.id).urgency,
+    "Critical",
+  );
+
+  for (const rawBody of ["{invalid", "null", "[]", '"hello"', "123"]) {
+    const res = await handle({
+      rawPath: "/session",
+      requestContext: { http: { method: "POST" } },
+      body: rawBody,
+    });
+    assert.equal(res.statusCode, 400);
+  }
+
+  const badFixture = await handle({
     rawPath: "/session",
     requestContext: { http: { method: "POST" } },
     body: JSON.stringify({ fixture: "made-up" }),
   });
-  assert.equal(invalidFixture.statusCode, 400);
+  assert.equal(badFixture.statusCode, 400);
 
-  const invalidJson = await handle({
+  const bigRes = await handle({
     rawPath: "/session",
     requestContext: { http: { method: "POST" } },
-    body: "{invalid json",
+    body: JSON.stringify({ pad: "a".repeat(CONSTRAINTS.maxBodyBytes + 100) }),
   });
-  assert.equal(invalidJson.statusCode, 400);
+  assert.equal(bigRes.statusCode, 413);
 
-  const unknownSession = await handle({
+  // Restricted allowedOrigin denies unknown origins with mixed header casing.
+  const restricted = createHarness({
+    allowedOrigin: "https://warmroute.example.com",
+  });
+  const denied = await restricted.http({
+    rawPath: "/health",
+    requestContext: { http: { method: "GET" } },
+    headers: { ORIGIN: "https://evil.example.com" },
+  });
+  assert.equal("access-control-allow-origin" in denied.headers, false);
+  const allowed = await restricted.http({
+    rawPath: "/health",
+    requestContext: { http: { method: "GET" } },
+    headers: { ORIGIN: "https://warmroute.example.com" },
+  });
+  assert.equal(
+    allowed.headers["access-control-allow-origin"],
+    "https://warmroute.example.com",
+  );
+
+  // Non-HttpError errors carrying a .status property must not leak their message.
+  const leakyService = {
+    async dashboard() {
+      const err = new Error("secret internal detail");
+      err.status = 403;
+      throw err;
+    },
+  };
+  const leakyRes = await createHandler(leakyService)({
     rawPath: "/dashboard",
     requestContext: { http: { method: "GET" } },
-    headers: { "x-session-id": "not-a-session" },
   });
-  assert.equal(unknownSession.statusCode, 401);
-}
+  assert.equal(leakyRes.statusCode, 500);
+  assert.equal(JSON.parse(leakyRes.body).error, "Internal server error");
+});
 
-async function testExpiredSession() {
-  const { sessionId } = await createTestSession();
-  nowSeconds += 24 * 60 * 60 + 1;
+test("validation contracts, field allow-lists, replay protection, and limits", async () => {
+  const { newSession, service } = createHarness();
+  const s = await newSession();
 
-  await assert.rejects(service.dashboard(sessionId), (error) => {
-    return error.status === 401 && error.message === "Session expired";
-  });
-}
-
-async function testValidationContractsAndHardening() {
-  const { sessionId, run } = await createTestSession();
-
-  // Fractional, zero, negative, and oversized quantities must fail with 400.
   for (const badQty of [0, -5, 1.5, CONSTRAINTS.maxQuantity + 1]) {
     await assert.rejects(
-      run("supply", { name: "Bad qty", quantity: badQty, lat: 19, lng: 72 }),
-      (error) => error.status === 400,
+      s.run("supply", { name: "Bad", quantity: badQty, lat: 19, lng: 72 }),
+      (error) => error.code === "invalid_input",
     );
     await assert.rejects(
-      run("request", { name: "Bad qty", quantity: badQty, lat: 19, lng: 72 }),
-      (error) => error.status === 400,
+      s.run("request", { name: "Bad", quantity: badQty, lat: 19, lng: 72 }),
+      (error) => error.code === "invalid_input",
     );
   }
 
-  // Name & reason length caps must be enforced.
   await assert.rejects(
-    run("supply", {
+    s.run("supply", {
       name: "x".repeat(CONSTRAINTS.maxNameLength + 1),
       quantity: 10,
       lat: 19,
       lng: 72,
     }),
-    (error) => error.status === 400,
+    (error) => error.code === "invalid_input",
   );
   await assert.rejects(
-    run("request", {
-      name: "Valid shelter",
+    s.run("request", {
+      name: "Valid",
       quantity: 10,
       reason: "r".repeat(CONSTRAINTS.maxReasonLength + 1),
       lat: 19,
       lng: 72,
     }),
-    (error) => error.status === 400,
+    (error) => error.code === "invalid_input",
   );
 
-  // Extra fields injected into body must not persist on records.
-  await run("supply", {
+  await s.run("supply", {
     name: "Clean depot",
     quantity: 25,
     lat: 19.076,
@@ -472,7 +439,7 @@ async function testValidationContractsAndHardening() {
     reserved: 999,
     injectedProp: "evil",
   });
-  await run("volunteer", {
+  await s.run("volunteer", {
     name: "Clean volunteer",
     capacity: 25,
     radiusKm: 50,
@@ -480,7 +447,7 @@ async function testValidationContractsAndHardening() {
     lng: 72.8777,
     quantity: 999,
   });
-  await run("request", {
+  await s.run("request", {
     name: "Clean shelter",
     quantity: 15,
     urgency: "High",
@@ -488,88 +455,258 @@ async function testValidationContractsAndHardening() {
     lng: 72.8877,
   });
 
-  const dash = await service.dashboard(sessionId);
+  const dash = await s.dashboard();
   assert.equal(dash.supplies[0].reserved, 0);
   assert.equal("injectedProp" in dash.supplies[0], false);
   assert.equal("quantity" in dash.volunteers[0], false);
   assert.equal("actions" in dash, false);
   assert.equal("reserveBasis" in dash, false);
   assert.equal("expiresAt" in dash, false);
-  assert.equal(dash.summary.priorityVsFifo.criticalPending, 0);
   assert.equal(dash.proposals[0].candidates.length, 1);
 
-  // Route endpoint returns schematic 3-point route for an offer or delivery.
-  const route = await service.route(sessionId, { id: dash.proposals[0].id });
+  const acceptRes = await s.accept(dash.proposals[0]);
+  assert.equal("summary" in acceptRes, false);
+  const delivery = acceptRes.result;
+
+  await assert.rejects(
+    s.run("pickup", {
+      deliveryId: delivery.id,
+      volunteerId: delivery.volunteerId,
+    }),
+    (error) => error.code === "invalid_input",
+  );
+  const actionId = randomUUID();
+  await s.transition("pickup", delivery, { actionId });
+  await assert.rejects(
+    s.transition("pickup", delivery, { actionId }),
+    (error) => error.code === "conflict",
+  );
+
+  // Enforce maxRecordsPerType cap.
+  for (let i = 1; i < CONSTRAINTS.maxRecordsPerType; i += 1) {
+    await s.run("supply", { name: `D${i}`, quantity: 1, lat: 19, lng: 72 });
+  }
+  await assert.rejects(
+    s.run("supply", { name: "Overflow", quantity: 1, lat: 19, lng: 72 }),
+    (error) => error.code === "invalid_input",
+  );
+
+  // Enforce memory store maxSessions cap.
+  const capped = createHarness({ maxSessions: 1 });
+  await capped.newSession();
+  await assert.rejects(
+    capped.newSession(),
+    (error) => error.code === "unavailable",
+  );
+
+  // Verify route schematic default.
+  const route = await service.route(s.sessionId, { id: delivery.id });
   assert.equal(route.mode, "schematic");
   assert.equal(route.points.length, 3);
+});
 
-  // Lifecycle actions require actionId and reject replays.
-  const acceptRes = await run("accept", { offerId: dash.proposals[0].id });
-  const deliveryId = acceptRes.result.id;
-  await assert.rejects(
-    service.execute(sessionId, "pickup", {
-      deliveryId,
-      volunteerId: acceptRes.result.volunteerId,
+test("roadRoute adapter success and schematic fallback", async () => {
+  const working = createHarness({
+    roadRoute: async (from, via, to) => ({
+      mode: "road",
+      distanceKm: 4.2,
+      etaMinutes: 9,
+      points: [from, via, to],
     }),
-    (error) => error.status === 400,
-  );
-
-  const pickupActionId = randomUUID();
-  await run("pickup", { deliveryId, actionId: pickupActionId });
-  await assert.rejects(
-    run("pickup", { deliveryId, actionId: pickupActionId }),
-    (error) => error.status === 409,
-  );
-
-  // Non-object JSON payloads & oversized bodies must fail with 400 / 413.
-  for (const rawBody of ["null", "[]", '"hello"', "123"]) {
-    const res = await testHandler({
-      rawPath: "/session",
-      requestContext: { http: { method: "POST" } },
-      body: rawBody,
-    });
-    assert.equal(res.statusCode, 400);
-  }
-  const bigRes = await testHandler({
-    rawPath: "/session",
-    requestContext: { http: { method: "POST" } },
-    body: JSON.stringify({ pad: "a".repeat(CONSTRAINTS.maxBodyBytes + 100) }),
   });
-  assert.equal(bigRes.statusCode, 413);
+  const ws = await working.newSession("shortage");
+  const road = await working.service.route(ws.sessionId, {
+    id: ws.initial.proposals[0].id,
+  });
+  assert.equal(road.mode, "road");
+  assert.equal(road.distanceKm, 4.2);
 
-  // Restricted ALLOWED_ORIGIN omits access-control-allow-origin for untrusted origins.
-  const prevAllowed = process.env.ALLOWED_ORIGIN;
-  process.env.ALLOWED_ORIGIN = "https://warmroute.example.com";
-  try {
-    const denied = await testHandler({
-      rawPath: "/health",
-      requestContext: { http: { method: "GET" } },
-      headers: { origin: "https://evil.example.com" },
-    });
-    assert.equal("access-control-allow-origin" in denied.headers, false);
-    const allowed = await testHandler({
-      rawPath: "/health",
-      requestContext: { http: { method: "GET" } },
-      headers: { origin: "https://warmroute.example.com" },
-    });
-    assert.equal(
-      allowed.headers["access-control-allow-origin"],
-      "https://warmroute.example.com",
-    );
-  } finally {
-    if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGIN;
-    else process.env.ALLOWED_ORIGIN = prevAllowed;
+  const failing = createHarness({
+    roadRoute: async () => {
+      throw new Error("router offline");
+    },
+  });
+  const fs = await failing.newSession("shortage");
+  const fallback = await failing.service.route(fs.sessionId, {
+    id: fs.initial.proposals[0].id,
+  });
+  assert.equal(fallback.mode, "schematic");
+  assert.equal(fallback.points.length, 3);
+});
+
+test("domain module runs directly in-process with zero I/O", () => {
+  const state = createSessionState("shortage", 1000);
+  const firstOffer = state.proposals[0];
+  const delivery = applyOperation(state, "accept", {
+    offerId: firstOffer.id,
+    volunteerId: firstOffer.volunteerId,
+    actionId: randomUUID(),
+  });
+  assert.equal(delivery.status, "Accepted");
+  assertInvariants(state);
+});
+
+test("store contract: memory store and DynamoDB conditional conflict mapping", async () => {
+  const mem = createMemoryStore({ now: () => 1000 });
+  await mem.put("s1", { ok: true, expiresAt: 2000 }, -1);
+  assert.equal((await mem.read("s1")).version, 0);
+  await assert.rejects(
+    mem.put("s1", { ok: false, expiresAt: 2000 }, -1),
+    (error) => error.code === "conflict",
+  );
+  await assert.rejects(
+    mem.put("s1", { ok: false, expiresAt: 2000 }, 5),
+    (error) => error.code === "conflict",
+  );
+
+  class FakeGetCommand {
+    constructor(input) {
+      this.input = input;
+    }
   }
-}
+  class FakePutCommand {
+    constructor(input) {
+      this.input = input;
+    }
+  }
+  const fakeDynamo = {
+    async send(command) {
+      if (command instanceof FakeGetCommand) {
+        return { Item: { state: { hello: "world" }, version: 3 } };
+      }
+      const err = new Error("conditional failed");
+      err.name = "ConditionalCheckFailedException";
+      throw err;
+    },
+  };
+  const dynamo = await createDynamoStore("warmroute-test", {
+    client: fakeDynamo,
+    GetCommand: FakeGetCommand,
+    PutCommand: FakePutCommand,
+  });
+  assert.deepEqual(await dynamo.read("s1"), {
+    state: { hello: "world" },
+    version: 3,
+  });
+  await assert.rejects(
+    dynamo.put("s1", { expiresAt: 2000 }, 3),
+    (error) => error.code === "conflict",
+  );
+});
 
-await testAllocationPriorityAndCompetingClaims();
-await testDeliveryLifecycle();
-await testEmergencyReserve();
-await testCancellationBeforePickup();
-await testDemandIncreaseDuringTransit();
-await testSessionIsolation();
-await testHttpHandlerAndFixtures();
-await testExpiredSession();
-await testValidationContractsAndHardening();
+test("frontend session client isolates route aborts, retry IDs, and 401 expiry", async () => {
+  const memory = new Map();
+  const storage = {
+    getItem: (key) => memory.get(key) ?? null,
+    setItem: (key, value) => memory.set(key, value),
+    removeItem: (key) => memory.delete(key),
+  };
+  const seenActionIds = [];
+  let failAcceptWith500 = true;
+  let routeAborted = false;
+  let idCounter = 0;
 
-console.log("All backend allocation and lifecycle tests passed.");
+  const client = createSessionClient({
+    storage,
+    makeId: () => `id-${(idCounter += 1)}`,
+    transport: async (path, { body, signal }) => {
+      if (path === "/session") {
+        return {
+          sessionId: "sess-1234",
+          supplies: [],
+          requests: [],
+          volunteers: [],
+          deliveries: [],
+          proposals: [],
+          reservePercent: 20,
+          summary: {},
+          constraints: CONSTRAINTS,
+        };
+      }
+      if (path === "/route") {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        if (signal?.aborted) {
+          routeAborted = true;
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          throw err;
+        }
+        return { id: body.id, mode: "schematic", points: [] };
+      }
+      if (path === "/accept") {
+        seenActionIds.push(body.actionId);
+        if (failAcceptWith500) {
+          failAcceptWith500 = false;
+          const err = new Error("temporary outage");
+          err.status = 500;
+          throw err;
+        }
+        return { dashboard: { sessionId: "sess-1234", constraints: CONSTRAINTS } };
+      }
+      if (path === "/dashboard") {
+        const err = new Error("expired");
+        err.status = 401;
+        throw err;
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+
+  // StrictMode remount (init -> dispose -> init) must still finish initial load.
+  const mount1 = client.actions.init();
+  client.actions.dispose();
+  await mount1;
+  await client.actions.init();
+  assert.equal(client.getSnapshot().sessionId, "sess-1234");
+
+  // Retry after 500 reuses the same actionId; route preview never aborts mutation.
+  const firstAccept = client.actions.deliveryAction("accept", "offer-1", "vol-1");
+  const routeCall = client.actions.showRoute("offer-1");
+  assert.equal(await firstAccept, false);
+  await routeCall;
+  assert.equal(routeAborted, false);
+  assert.equal(await client.actions.deliveryAction("accept", "offer-1", "vol-1"), true);
+  assert.deepEqual(seenActionIds, ["id-1", "id-1"]);
+
+  // 401 on refresh clears session storage and sets expiry error.
+  await client.actions.refresh();
+  assert.equal(client.getSnapshot().sessionId, null);
+  assert.equal(client.getSnapshot().errorInfo.status, 401);
+});
+
+test("frontend viewModel, formSpecs, and mapGeometry pure helpers", () => {
+  const dash = projectDashboard({
+    supplies: [{ id: "s1", name: "Depot", onHand: 50, reserved: 10, protected: 5 }],
+    requests: [{ id: "r1", name: "Shelter", urgency: "High" }],
+    volunteers: [{ id: "v1", name: "Driver" }],
+    proposals: [{ id: "p1", supplyId: "s1", requestId: "r1", volunteerId: "v1", candidates: [] }],
+    deliveries: [
+      { id: "d1", supplyId: "s1", requestId: "r1", volunteerId: "v1", status: "Accepted" },
+      { id: "d2", supplyId: "s1", requestId: "r1", volunteerId: "v1", status: "Cancelled" },
+    ],
+    summary: {},
+    reservePercent: 20,
+    constraints: CONSTRAINTS,
+  });
+  assert.equal(dash.ledgerRows[0].free, 35);
+  assert.equal(dash.offers[0].supplyName, "Depot");
+  assert.equal(dash.offers[0].candidates, null);
+  assert.equal(dash.activeDeliveries.length, 1);
+  assert.equal(dash.cancelledDeliveries.length, 1);
+  assert.equal(dash.boardItems.length, 3);
+
+  assert.deepEqual(
+    parseRegisterPayload("request", { name: "S", quantity: "12", lat: "19", lng: "72", urgency: "" }),
+    { name: "S", quantity: 12, lat: 19, lng: 72, urgency: "Normal" },
+  );
+  assert.deepEqual(parseIncreasePayload({ quantity: "5", urgency: "Critical" }), {
+    quantity: 5,
+    urgency: "Critical",
+  });
+
+  const spread = spreadMarkers([
+    { id: "a", lat: 19, lng: 72 },
+    { id: "b", lat: 19, lng: 72 },
+  ]);
+  assert.notDeepEqual(spread[0].displayPos, spread[1].displayPos);
+});

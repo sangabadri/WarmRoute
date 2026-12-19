@@ -1,23 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
-export default function ReservePanel({ data, pendingKey, onChange }) {
-  const s = data?.summary || {};
-  const [reservePercent, setReservePercent] = useState(
-    data?.reservePercent ?? 20,
-  );
-  const isDraggingRef = useRef(false);
-  const isPending = pendingKey === "/reserve";
+export default function ReservePanel({
+  summary,
+  reservePercent,
+  maxReservePercent,
+  isPending,
+  onChange,
+}) {
+  const [draftPercent, setDraftPercent] = useState(null);
+  const activePercent = draftPercent ?? reservePercent;
 
-  useEffect(() => {
-    if (!isDraggingRef.current) {
-      setReservePercent(data?.reservePercent ?? 20);
-    }
-  }, [data?.reservePercent]);
-
-  const saveReservePercent = (event) => {
+  const saveReservePercent = async (event) => {
     event.preventDefault();
-    isDraggingRef.current = false;
-    onChange(reservePercent);
+    const updated = await onChange(activePercent);
+    if (updated) setDraftPercent(null);
   };
 
   return (
@@ -32,22 +28,13 @@ export default function ReservePanel({ data, pendingKey, onChange }) {
       </div>
       <form className="reserve-controls" onSubmit={saveReservePercent}>
         <label>
-          Reserve percentage: {reservePercent}%
+          Reserve percentage: {activePercent}%
           <input
             type="range"
             min="0"
-            max={data?.constraints?.maxReservePercent ?? 30}
-            value={reservePercent}
-            onPointerDown={() => {
-              isDraggingRef.current = true;
-            }}
-            onPointerUp={() => {
-              isDraggingRef.current = false;
-            }}
-            onBlur={() => {
-              isDraggingRef.current = false;
-            }}
-            onChange={(event) => setReservePercent(Number(event.target.value))}
+            max={maxReservePercent}
+            value={activePercent}
+            onChange={(event) => setDraftPercent(Number(event.target.value))}
           />
         </label>
         <button type="submit" disabled={isPending}>
@@ -56,16 +43,16 @@ export default function ReservePanel({ data, pendingKey, onChange }) {
       </form>
       <div className="reservefacts">
         <span>
-          Total stock <b>{s.supply || 0}</b>
+          Total stock <b>{summary.supply}</b>
         </span>
         <span>
-          Reserved <b>{s.reserved || 0}</b>
+          Reserved <b>{summary.reserved}</b>
         </span>
         <span>
-          Protected <b>{s.protected || 0}</b>
+          Protected <b>{summary.protected}</b>
         </span>
         <span>
-          Free <b>{s.free || 0}</b>
+          Free <b>{summary.free}</b>
         </span>
       </div>
     </section>

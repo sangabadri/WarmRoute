@@ -1,4 +1,4 @@
-export default function InventoryLedger({ data }) {
+export default function InventoryLedger({ rows }) {
   return (
     <section className="card">
       <div className="sectiontitle">
@@ -19,18 +19,18 @@ export default function InventoryLedger({ data }) {
             </tr>
           </thead>
           <tbody>
-            {data?.supplies?.map((s) => (
-              <tr key={s.id}>
-                <td>{s.name}</td>
-                <td>{s.onHand}</td>
-                <td>{s.reserved}</td>
-                <td>{s.protected}</td>
-                <td>{s.onHand - s.reserved - s.protected}</td>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td>{row.name}</td>
+                <td>{row.onHand}</td>
+                <td>{row.reserved}</td>
+                <td>{row.protected}</td>
+                <td>{row.free}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!data?.supplies?.length && (
+        {!rows.length && (
           <p className="empty">
             No stock registered yet. Add a collection point to begin.
           </p>

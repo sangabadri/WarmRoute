@@ -1,75 +1,69 @@
 import { useState } from "react";
 
 export default function DeliveryCard({
-  d,
-  data,
-  mutate,
-  pendingKey,
+  delivery,
+  activeAction,
+  isLoadingRoute,
+  onAction,
   onShowRoute,
 }) {
-  const [selectedVolunteerId, setSelectedVolunteerId] = useState(d.volunteerId);
-
-  const s = data.supplies.find((x) => x.id === d.supplyId);
-  const r = data.requests.find((x) => x.id === d.requestId);
-  const candidates =
-    d.status === "Proposed" && d.candidates?.length ? d.candidates : null;
+  const [selectedVolunteerId, setSelectedVolunteerId] = useState(null);
+  const candidates = delivery.status === "Proposed" ? delivery.candidates : null;
 
   const effectiveVolunteerId =
-    candidates && candidates.some((c) => c.volunteerId === selectedVolunteerId)
+    selectedVolunteerId &&
+    candidates?.some((candidate) => candidate.volunteerId === selectedVolunteerId)
       ? selectedVolunteerId
-      : d.volunteerId;
+      : delivery.volunteerId;
 
   const selectedCandidate = candidates?.find(
-    (c) => c.volunteerId === effectiveVolunteerId,
+    (candidate) => candidate.volunteerId === effectiveVolunteerId,
   );
-  const v = data.volunteers.find((x) => x.id === effectiveVolunteerId);
-  const distanceKm = selectedCandidate?.distanceKm ?? d.distanceKm;
-  const etaMinutes = selectedCandidate?.etaMinutes ?? d.etaMinutes;
-  const speedKmh = data?.constraints?.assumedSpeedKmh ?? 25;
-
-  const busy = Boolean(pendingKey);
-  const act = (path) =>
-    mutate(
-      path,
-      { deliveryId: d.id, volunteerId: d.volunteerId },
-      { key: `${path}:${d.id}`, useActionId: true },
-    );
+  const volunteerName = selectedCandidate?.name ?? delivery.volunteerName;
+  const distanceKm = selectedCandidate?.distanceKm ?? delivery.distanceKm;
+  const etaMinutes = selectedCandidate?.etaMinutes ?? delivery.etaMinutes;
+  const isMutating = Boolean(activeAction);
 
   return (
     <article className="delivery">
       <div className="deliveryhead">
         <div className="tags">
-          <span className={`tag ${d.priority.toLowerCase()}`}>{d.priority}</span>
-          {d.protectedUsed > 0 && (
-            <span className="tag">Uses {d.protectedUsed} protected</span>
+          <span className={`tag ${delivery.priority.toLowerCase()}`}>
+            {delivery.priority}
+          </span>
+          {delivery.protectedUsed > 0 && (
+            <span className="tag">Uses {delivery.protectedUsed} protected</span>
           )}
         </div>
         <span className="status">
-          {d.status === "Proposed" ? "Proposed (not reserved)" : d.status}
+          {delivery.status === "Proposed"
+            ? "Proposed (not reserved)"
+            : delivery.status}
         </span>
       </div>
 
       <h4>
-        {s?.name || "Supply"} → {r?.name || "Shelter"}
+        {delivery.supplyName} → {delivery.requestName}
       </h4>
 
       <p>
-        {d.quantity} {d.quantity === 1 ? "unit" : "units"} ·{" "}
-        {v?.name || "Volunteer"} · {distanceKm} km straight-line estimate ·
-        about {etaMinutes} min at {speedKmh} km/h
+        {delivery.quantity} {delivery.quantity === 1 ? "unit" : "units"} ·{" "}
+        {volunteerName} · {distanceKm} km straight-line estimate · about{" "}
+        {etaMinutes} min at {delivery.speedKmh} km/h
       </p>
 
-      {d.status === "Proposed" && candidates && candidates.length > 1 && (
+      {candidates && candidates.length > 1 && (
         <label className="field">
           Volunteer ({candidates.length} eligible)
           <select
             value={effectiveVolunteerId}
-            disabled={busy}
-            onChange={(e) => setSelectedVolunteerId(e.target.value)}
+            disabled={isMutating}
+            onChange={(event) => setSelectedVolunteerId(event.target.value)}
           >
-            {candidates.map((c) => (
-              <option key={c.volunteerId} value={c.volunteerId}>
-                {c.name} (cap {c.capacity}, {c.distanceKm} km, ~{c.etaMinutes} min)
+            {candidates.map((candidate) => (
+              <option key={candidate.volunteerId} value={candidate.volunteerId}>
+                {candidate.name} (cap {candidate.capacity},{" "}
+                {candidate.distanceKm} km, ~{candidate.etaMinutes} min)
               </option>
             ))}
           </select>
@@ -77,60 +71,54 @@ export default function DeliveryCard({
       )}
 
       <div className="actions">
-        {d.status === "Proposed" && (
+        {delivery.status === "Proposed" && (
           <button
             type="button"
-            disabled={busy}
-            onClick={() =>
-              mutate(
-                "/accept",
-                { offerId: d.id, volunteerId: effectiveVolunteerId },
-                { key: `accept:${d.id}`, useActionId: true },
-              )
-            }
+            disabled={isMutating}
+            onClick={() => onAction("accept", delivery.id, effectiveVolunteerId)}
           >
-            {pendingKey === `accept:${d.id}` ? "Accepting…" : "Accept offer"}
+            {activeAction === "accept" ? "Accepting…" : "Accept offer"}
           </button>
         )}
 
-        {d.status === "Accepted" && (
+        {delivery.status === "Accepted" && (
           <>
             <button
               type="button"
-              disabled={busy}
-              onClick={() => act("/pickup")}
+              disabled={isMutating}
+              onClick={() => onAction("pickup", delivery.id, delivery.volunteerId)}
             >
-              {pendingKey === `/pickup:${d.id}` ? "Confirming…" : "Confirm pickup"}
+              {activeAction === "pickup" ? "Confirming…" : "Confirm pickup"}
             </button>
             <button
               type="button"
               className="light"
-              disabled={busy}
-              onClick={() => act("/cancel")}
+              disabled={isMutating}
+              onClick={() => onAction("cancel", delivery.id, delivery.volunteerId)}
             >
-              {pendingKey === `/cancel:${d.id}` ? "Cancelling…" : "Cancel"}
+              {activeAction === "cancel" ? "Cancelling…" : "Cancel"}
             </button>
           </>
         )}
 
-        {d.status === "Picked Up" && (
+        {delivery.status === "Picked Up" && (
           <button
             type="button"
-            disabled={busy}
-            onClick={() => act("/deliver")}
+            disabled={isMutating}
+            onClick={() => onAction("deliver", delivery.id, delivery.volunteerId)}
           >
-            {pendingKey === `/deliver:${d.id}` ? "Confirming…" : "Confirm delivery"}
+            {activeAction === "deliver" ? "Confirming…" : "Confirm delivery"}
           </button>
         )}
 
-        {onShowRoute && d.status !== "Cancelled" && (
+        {onShowRoute && delivery.status !== "Cancelled" && (
           <button
             type="button"
             className="light"
-            disabled={busy}
-            onClick={() => onShowRoute(d.id)}
+            disabled={isLoadingRoute}
+            onClick={() => onShowRoute(delivery.id)}
           >
-            Show route
+            {isLoadingRoute ? "Loading route…" : "Show route"}
           </button>
         )}
       </div>

@@ -9,13 +9,16 @@ export async function runHttpSmokeTests(apiBaseUrl) {
     const response = await fetch(`${apiBaseUrl}${path}`, {
       method,
       headers: {
-        ...(body ? { "content-type": "application/json" } : {}),
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
         ...(sessionId ? { "x-session-id": sessionId } : {}),
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 
-    const responseBody = await response.json();
+    const contentType = response.headers.get("content-type") || "";
+    const responseBody = contentType.includes("application/json")
+      ? await response.json()
+      : { error: (await response.text()).slice(0, 160) };
     return { status: response.status, body: responseBody };
   }
 
@@ -43,6 +46,24 @@ export async function runHttpSmokeTests(apiBaseUrl) {
       actionId: randomUUID(),
       ...extra,
     };
+  }
+
+  function acceptOffer(sessionId, offer, volunteerId = offer.volunteerId) {
+    return expectStatus("/accept", 200, {
+      method: "POST",
+      sessionId,
+      body: {
+        offerId: offer.id,
+        volunteerId,
+        actionId: randomUUID(),
+      },
+    });
+  }
+
+  async function acceptAndGetDelivery(sessionId, offer) {
+    await acceptOffer(sessionId, offer);
+    const dashboard = await expectStatus("/dashboard", 200, { sessionId });
+    return dashboard.deliveries.find((delivery) => delivery.offerId === offer.id);
   }
 
   await expectStatus("/health", 200);
@@ -132,26 +153,16 @@ export async function runHttpSmokeTests(apiBaseUrl) {
   console.log("PASS competing claims and delivery lifecycle");
 
   const cancellation = await createSession("surplus");
-  const cancelOffer = cancellation.proposals[0];
-  await expectStatus("/accept", 200, {
-    method: "POST",
-    sessionId: cancellation.sessionId,
-    body: {
-      offerId: cancelOffer.id,
-      volunteerId: cancelOffer.volunteerId,
-      actionId: randomUUID(),
-    },
-  });
-  let cancellationDashboard = await expectStatus("/dashboard", 200, {
-    sessionId: cancellation.sessionId,
-  });
-  const cancelledDelivery = cancellationDashboard.deliveries[0];
+  const cancelledDelivery = await acceptAndGetDelivery(
+    cancellation.sessionId,
+    cancellation.proposals[0],
+  );
   await expectStatus("/cancel", 200, {
     method: "POST",
     sessionId: cancellation.sessionId,
     body: actionBody(cancelledDelivery),
   });
-  cancellationDashboard = await expectStatus("/dashboard", 200, {
+  const cancellationDashboard = await expectStatus("/dashboard", 200, {
     sessionId: cancellation.sessionId,
   });
   assert.equal(cancellationDashboard.supplies[0].reserved, 0);
@@ -164,20 +175,10 @@ export async function runHttpSmokeTests(apiBaseUrl) {
   assert.equal(surplus.summary.protected, 30);
   assert.equal(surplus.summary.free, 120);
 
-  const normalOffer = surplus.proposals[0];
-  await expectStatus("/accept", 200, {
-    method: "POST",
-    sessionId: surplus.sessionId,
-    body: {
-      offerId: normalOffer.id,
-      volunteerId: normalOffer.volunteerId,
-      actionId: randomUUID(),
-    },
-  });
-  let surplusDashboard = await expectStatus("/dashboard", 200, {
-    sessionId: surplus.sessionId,
-  });
-  const normalDelivery = surplusDashboard.deliveries[0];
+  const normalDelivery = await acceptAndGetDelivery(
+    surplus.sessionId,
+    surplus.proposals[0],
+  );
   await expectStatus("/pickup", 200, {
     method: "POST",
     sessionId: surplus.sessionId,
@@ -189,7 +190,7 @@ export async function runHttpSmokeTests(apiBaseUrl) {
     body: actionBody(normalDelivery),
   });
 
-  surplusDashboard = await expectStatus("/dashboard", 200, {
+  let surplusDashboard = await expectStatus("/dashboard", 200, {
     sessionId: surplus.sessionId,
   });
   assert.equal(surplusDashboard.supplies[0].onHand, 50);
@@ -213,15 +214,7 @@ export async function runHttpSmokeTests(apiBaseUrl) {
     (proposal) => proposal.priority === "Critical",
   );
   assert.equal(criticalOffer.quantity, 25);
-  await expectStatus("/accept", 200, {
-    method: "POST",
-    sessionId: surplus.sessionId,
-    body: {
-      offerId: criticalOffer.id,
-      volunteerId: criticalOffer.volunteerId,
-      actionId: randomUUID(),
-    },
-  });
+  await acceptOffer(surplus.sessionId, criticalOffer);
   surplusDashboard = await expectStatus("/dashboard", 200, {
     sessionId: surplus.sessionId,
   });
@@ -231,20 +224,10 @@ export async function runHttpSmokeTests(apiBaseUrl) {
   console.log("PASS emergency reserve and Critical reserve access");
 
   const increaseSession = await createSession("shortage");
-  const increaseOffer = increaseSession.proposals[0];
-  await expectStatus("/accept", 200, {
-    method: "POST",
-    sessionId: increaseSession.sessionId,
-    body: {
-      offerId: increaseOffer.id,
-      volunteerId: increaseOffer.volunteerId,
-      actionId: randomUUID(),
-    },
-  });
-  let increaseDashboard = await expectStatus("/dashboard", 200, {
-    sessionId: increaseSession.sessionId,
-  });
-  const inTransitDelivery = increaseDashboard.deliveries[0];
+  const inTransitDelivery = await acceptAndGetDelivery(
+    increaseSession.sessionId,
+    increaseSession.proposals[0],
+  );
   await expectStatus("/pickup", 200, {
     method: "POST",
     sessionId: increaseSession.sessionId,
@@ -259,7 +242,7 @@ export async function runHttpSmokeTests(apiBaseUrl) {
       urgency: "Critical",
     },
   });
-  increaseDashboard = await expectStatus("/dashboard", 200, {
+  const increaseDashboard = await expectStatus("/dashboard", 200, {
     sessionId: increaseSession.sessionId,
   });
   assert.equal(increaseDashboard.deliveries[0].status, "Picked Up");

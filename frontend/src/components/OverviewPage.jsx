@@ -4,13 +4,15 @@ import InventoryLedger from "./InventoryLedger";
 
 export default function OverviewPage({
   data,
-  mutate,
-  pendingKey,
+  view,
+  busy,
   routeState,
+  onReplan,
+  onReserve,
   onClearRoute,
 }) {
-  const s = data?.summary || {};
-  const comparison = s.priorityVsFifo;
+  const { summary, ledgerRows, reservePercent, constraints } = view;
+  const comparison = summary.priorityVsFifo;
 
   return (
     <>
@@ -22,27 +24,23 @@ export default function OverviewPage({
             Track supplies, requests, and deliveries across your network.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={Boolean(pendingKey)}
-          onClick={() => mutate("/plan", {}, { key: "/plan" })}
-        >
-          {pendingKey === "/plan" ? "Replanning…" : "Replan allocations"}
+        <button type="button" disabled={busy.replanning} onClick={onReplan}>
+          {busy.replanning ? "Replanning…" : "Replan allocations"}
         </button>
       </div>
 
       <div className="stats">
         {[
-          ["Total supply", s.supply],
-          ["Total requested", s.requested],
-          ["Free inventory", s.free],
-          ["Reserved", s.reserved],
-          ["Protected", s.protected],
-          ["In transit", s.inTransit],
-          ["Delivered", s.delivered],
-          ["Critical pending", s.criticalPending],
-          ["Available volunteers", s.activeVolunteers],
-          ["Active deliveries", s.activeDeliveries],
+          ["Total supply", summary.supply],
+          ["Total requested", summary.requested],
+          ["Free inventory", summary.free],
+          ["Reserved", summary.reserved],
+          ["Protected", summary.protected],
+          ["In transit", summary.inTransit],
+          ["Delivered", summary.delivered],
+          ["Critical pending", summary.criticalPending],
+          ["Available volunteers", summary.activeVolunteers],
+          ["Active deliveries", summary.activeDeliveries],
         ].map(([label, value]) => (
           <div className="stat card" key={label}>
             <small>{label}</small>
@@ -71,13 +69,13 @@ export default function OverviewPage({
         showRadius
       />
       <ReservePanel
-        data={data}
-        pendingKey={pendingKey}
-        onChange={(percent) =>
-          mutate("/reserve", { percent }, { key: "/reserve" })
-        }
+        summary={summary}
+        reservePercent={reservePercent}
+        maxReservePercent={constraints.maxReservePercent}
+        isPending={busy.reserving}
+        onChange={onReserve}
       />
-      <InventoryLedger data={data} />
+      <InventoryLedger rows={ledgerRows} />
     </>
   );
 }
