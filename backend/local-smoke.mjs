@@ -4,9 +4,17 @@ import { fileURLToPath } from "node:url";
 import { runHttpSmokeTests } from "./cloud-smoke.mjs";
 
 const backendDirectory = fileURLToPath(new URL(".", import.meta.url));
+const smokeAdminEmail = "admin@local-smoke.test";
+const smokeAdminPassword = "local-smoke-password-123";
 const serverProcess = spawn(process.execPath, ["local.mjs"], {
   cwd: backendDirectory,
-  env: { ...process.env, PORT: "0" },
+  env: {
+    ...process.env,
+    PORT: "0",
+    ADMIN_EMAIL: smokeAdminEmail,
+    ADMIN_PASSWORD: smokeAdminPassword,
+    JWT_SECRET: "local-smoke-only-jwt-secret-at-least-32-chars",
+  },
   stdio: ["ignore", "pipe", "inherit"],
 });
 
@@ -42,7 +50,10 @@ try {
   });
 
   console.log(`Running HTTP smoke tests against ${apiBaseUrl}`);
-  await runHttpSmokeTests(apiBaseUrl);
+  await runHttpSmokeTests(apiBaseUrl, {
+    email: smokeAdminEmail,
+    password: smokeAdminPassword,
+  });
 } finally {
   serverProcess.kill();
   await once(serverProcess, "exit").catch(() => {});

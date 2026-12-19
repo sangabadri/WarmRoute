@@ -289,6 +289,11 @@ test("session isolation and expiration", async () => {
 });
 
 test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
+  const adminEmail = process.env.ADMIN_EMAIL || "admin@test.local";
+  const adminPassword = process.env.ADMIN_PASSWORD || "test-admin-password-123";
+  process.env.ADMIN_EMAIL = adminEmail;
+  process.env.ADMIN_PASSWORD = adminPassword;
+
   const health = await handle({
     rawPath: "/health",
     requestContext: { http: { method: "GET" } },
@@ -302,9 +307,26 @@ test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
   });
   assert.equal(preflight.statusCode, 204);
 
+  const unauthSession = await handle({
+    rawPath: "/session",
+    requestContext: { http: { method: "POST" } },
+    body: JSON.stringify({ fixture: "shortage" }),
+  });
+  assert.equal(unauthSession.statusCode, 401);
+
+  const signInRes = await handle({
+    rawPath: "/auth/signin",
+    requestContext: { http: { method: "POST" } },
+    body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+  });
+  assert.equal(signInRes.statusCode, 200);
+  const { token } = JSON.parse(signInRes.body);
+  const authHeader = { authorization: `Bearer ${token}` };
+
   const created = await handle({
     rawPath: "/session",
     requestContext: { http: { method: "POST" } },
+    headers: authHeader,
     body: JSON.stringify({ fixture: "shortage" }),
   });
   assert.equal(created.statusCode, 201);
@@ -314,7 +336,7 @@ test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
   const dashboardRes = await handle({
     rawPath: "/api/dashboard",
     requestContext: { http: { method: "GET" } },
-    headers: { "X-SESSION-ID": shortage.sessionId },
+    headers: { ...authHeader, "X-SESSION-ID": shortage.sessionId },
   });
   assert.equal(dashboardRes.statusCode, 200);
 
@@ -324,7 +346,7 @@ test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
   const incRes = await handle({
     rawPath: "/api/requests/increase",
     requestContext: { http: { method: "POST" } },
-    headers: { "x-session-id": shortage.sessionId },
+    headers: { ...authHeader, "x-session-id": shortage.sessionId },
     body: JSON.stringify({
       requestId: highReq.id,
       quantity: 5,
@@ -341,6 +363,7 @@ test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
     const res = await handle({
       rawPath: "/session",
       requestContext: { http: { method: "POST" } },
+      headers: authHeader,
       body: rawBody,
     });
     assert.equal(res.statusCode, 400);
@@ -349,6 +372,7 @@ test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
   const badFixture = await handle({
     rawPath: "/session",
     requestContext: { http: { method: "POST" } },
+    headers: authHeader,
     body: JSON.stringify({ fixture: "made-up" }),
   });
   assert.equal(badFixture.statusCode, 400);
@@ -356,6 +380,7 @@ test("HTTP handler, fixtures, CORS, and error boundaries", async () => {
   const bigRes = await handle({
     rawPath: "/session",
     requestContext: { http: { method: "POST" } },
+    headers: authHeader,
     body: JSON.stringify({ pad: "a".repeat(CONSTRAINTS.maxBodyBytes + 100) }),
   });
   assert.equal(bigRes.statusCode, 413);

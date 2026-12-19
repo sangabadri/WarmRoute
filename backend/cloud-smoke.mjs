@@ -2,15 +2,27 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
-export async function runHttpSmokeTests(apiBaseUrl) {
+export async function runHttpSmokeTests(apiBaseUrl, options = {}) {
   apiBaseUrl = apiBaseUrl.replace(/\/$/, "");
+  let authToken = options.token || process.env.SMOKE_TOKEN || "";
+  const adminEmail =
+    options.email || process.env.SMOKE_EMAIL || process.env.ADMIN_EMAIL || "";
+  const adminPassword =
+    options.password ||
+    process.env.SMOKE_PASSWORD ||
+    process.env.ADMIN_PASSWORD ||
+    "";
 
-  async function callApi(path, { method = "GET", sessionId, body } = {}) {
+  async function callApi(
+    path,
+    { method = "GET", sessionId, body, auth = true } = {},
+  ) {
     const response = await fetch(`${apiBaseUrl}${path}`, {
       method,
       headers: {
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
         ...(sessionId ? { "x-session-id": sessionId } : {}),
+        ...(auth && authToken ? { authorization: `Bearer ${authToken}` } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
@@ -66,8 +78,24 @@ export async function runHttpSmokeTests(apiBaseUrl) {
     return dashboard.deliveries.find((delivery) => delivery.offerId === offer.id);
   }
 
-  await expectStatus("/health", 200);
+  await expectStatus("/health", 200, { auth: false });
   console.log("PASS health endpoint");
+
+  assert.equal((await callApi("/dashboard", { auth: false })).status, 401);
+  if (!authToken) {
+    if (!adminEmail || !adminPassword) {
+      throw new Error(
+        "Set ADMIN_EMAIL and ADMIN_PASSWORD (or SMOKE_TOKEN) to run authenticated smoke tests",
+      );
+    }
+    const signIn = await expectStatus("/auth/signin", 200, {
+      method: "POST",
+      auth: false,
+      body: { email: adminEmail, password: adminPassword },
+    });
+    authToken = signIn.token;
+  }
+  console.log("PASS authentication guard and admin sign-in");
 
   const shortage = await createSession("shortage");
   assert.equal(shortage.supplies[0].onHand, 60);
